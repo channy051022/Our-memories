@@ -1,5 +1,14 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import type {
+  AddToAlbumResultDTO,
+  CreateAlbumInput,
+  DbAlbumDTO,
+  ImportMediaResultDTO,
+  LibrarySnapshotDTO
+} from './memories'
+
+type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string }
 
 const windowControls = {
   minimize: (): void => ipcRenderer.send('window:minimize'),
@@ -15,9 +24,49 @@ const windowControls = {
   }
 }
 
+const memories = {
+  getSnapshot: (): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:get-snapshot'),
+  pickAndImportFiles: (): Promise<IpcResult<ImportMediaResultDTO>> =>
+    ipcRenderer.invoke('memories:pick-and-import-files'),
+  pickAndImportFolder: (): Promise<IpcResult<ImportMediaResultDTO>> =>
+    ipcRenderer.invoke('memories:pick-and-import-folder'),
+  importPaths: (paths: string[]): Promise<IpcResult<ImportMediaResultDTO>> =>
+    ipcRenderer.invoke('memories:import-paths', { paths: [...paths] }),
+  getFilePath: (file: File): string => webUtils.getPathForFile(file),
+  setFavorites: (photoIds: string[], isFavorite: boolean): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:set-favorites', { photoIds: [...photoIds], isFavorite }),
+  createAlbum: (
+    payload: CreateAlbumInput
+  ): Promise<IpcResult<{ album: DbAlbumDTO; snapshot: LibrarySnapshotDTO }>> =>
+    ipcRenderer.invoke('memories:create-album', {
+      name: payload.name,
+      coverPhotoId: payload.coverPhotoId ?? null,
+      photoIds: payload.photoIds ? [...payload.photoIds] : []
+    }),
+  renameAlbum: (
+    albumId: string,
+    name: string
+  ): Promise<IpcResult<{ album: DbAlbumDTO; snapshot: LibrarySnapshotDTO }>> =>
+    ipcRenderer.invoke('memories:rename-album', { albumId, name }),
+  deleteAlbum: (albumId: string): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:delete-album', { albumId }),
+  setAlbumPinned: (albumId: string, isPinned: boolean): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:set-album-pinned', { albumId, isPinned }),
+  pickAndImportIntoAlbum: (albumId: string): Promise<IpcResult<ImportMediaResultDTO>> =>
+    ipcRenderer.invoke('memories:pick-and-import-into-album', { albumId }),
+  addToAlbum: (photoIds: string[], albumId: string): Promise<IpcResult<AddToAlbumResultDTO>> =>
+    ipcRenderer.invoke('memories:add-to-album', { photoIds: [...photoIds], albumId }),
+  moveToTrash: (photoIds: string[]): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:move-to-trash', { photoIds: [...photoIds] }),
+  restoreFromTrash: (photoIds: string[]): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:restore-from-trash', { photoIds: [...photoIds] })
+}
+
 // Custom APIs for renderer
 const api = {
-  windowControls
+  windowControls,
+  memories
 }
 
 if (process.contextIsolated) {

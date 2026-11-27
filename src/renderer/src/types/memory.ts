@@ -14,6 +14,7 @@ export interface MemoryItem {
   filename: string
   title: string
   caption: string
+  assetKey: string
   src: string
   mediaType: MediaType
   fileType: string
@@ -23,6 +24,7 @@ export interface MemoryItem {
   dimensions: string
   fileSizeBytes: number
   fileSizeLabel: string
+  albumIds: string[]
   albumId: string
   albumName: string
   isFavorite: boolean
@@ -39,17 +41,37 @@ export interface MemoryItem {
 export interface AlbumItem {
   id: string
   name: string
-  description: string
+  coverPhotoId: string | null
   coverSrc: string
+  coverPhotos: string[]
   photoCount: number
-  dateRange: string
-  accentTone: string
+  isPinned: boolean
+  createdAt: string
+  updatedAt: string
 }
 
-export interface NotificationItem {
-  id: string
-  title: string
-  description: string
-  timeAgo: string
-  unread: boolean
+export interface ToastMessage {
+  id: number
+  type: 'success' | 'error'
+  text: string
+}
+
+export interface FlyRect {
+  left: number
+  top: number
+  width: number
+  height: number
+  initialRotate?: number
+}
+
+export interface FlyPreviewItem {
+  src: string
+  mediaType: MediaType
+}
+
+export interface FlyToTrashJob {
+  photoIds: string[]
+  previews: FlyPreviewItem[]
+  count: number
+  originRect: FlyRect
 }

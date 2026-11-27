@@ -99,8 +99,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
         </div>
 
         <div class="flex items-center gap-1.5">
-          <!-- Zoom Controls -->
-          <div class="flex h-8 items-center gap-0.5 rounded-full bg-white/10 px-1 backdrop-blur-md">
+          <!-- Zoom Controls (images only) -->
+          <div
+            v-if="photo.mediaType === 'photo'"
+            class="flex h-8 items-center gap-0.5 rounded-full bg-white/10 px-1 backdrop-blur-md"
+          >
             <button
               type="button"
               aria-label="Zoom out"
@@ -187,7 +190,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
           <ChevronLeft class="size-5" />
         </button>
 
+        <video
+          v-if="photo.mediaType === 'video'"
+          :key="photo.id"
+          :src="photo.src"
+          controls
+          autoplay
+          playsinline
+          class="max-h-full max-w-full rounded-lg shadow-2xl"
+        />
         <img
+          v-else
           :src="photo.src"
           :alt="photo.filename"
           class="max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-transform duration-200 ease-out"

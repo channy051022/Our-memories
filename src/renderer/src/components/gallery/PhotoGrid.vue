@@ -1,28 +1,37 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Film, Heart, ImageOff } from 'lucide-vue-next'
+import { Film, Heart, ImageOff, Upload } from 'lucide-vue-next'
 import PhotoCard from '@/components/gallery/PhotoCard.vue'
-import type { MemoryItem, ViewMode } from '@/types/memory'
+import type { FlyRect, MemoryItem, ViewMode } from '@/types/memory'
 
 interface Props {
   memories: MemoryItem[]
   selectedIds: string[]
+  flyingIds?: string[]
+  isTrash?: boolean
   viewMode?: ViewMode
   columns?: number
   groupByDate?: boolean
+  hasFilters?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  flyingIds: () => [],
+  isTrash: false,
   viewMode: 'grid',
   columns: 4,
-  groupByDate: false
+  groupByDate: false,
+  hasFilters: false
 })
 
 const emit = defineEmits<{
   select: [payload: { id: string; multi: boolean; range: boolean }]
   open: [id: string]
   toggleFavorite: [id: string]
+  swipeTrash: [payload: { id: string; rect: FlyRect }]
+  swipeRestore: [id: string]
   clearFilters: []
+  requestImport: []
 }>()
 
 interface DateGroup {
@@ -63,35 +72,38 @@ const groupedMemories = computed<DateGroup[]>(() => {
 </script>
 
 <template>
-  <div v-if="memories.length > 0" class="flex flex-col gap-5 pb-4">
+  <div v-if="memories.length > 0" class="flex flex-col gap-5 py-1 pb-5">
     <section
       v-for="group in groupedMemories"
       :key="group.label || 'all'"
       class="flex flex-col gap-2.5"
     >
-      <div v-if="group.label" class="flex items-baseline gap-2 pt-1">
+      <div v-if="group.label" class="flex items-baseline gap-2 px-1.5 pt-1">
         <h2 class="text-[12.5px] font-semibold text-neutral-800">{{ group.label }}</h2>
         <span class="tabular-nums text-[11px] text-neutral-400">{{ group.items.length }}</span>
       </div>
 
       <!-- Grid Mode -->
-      <div v-if="viewMode === 'grid'" class="grid gap-2.5" :class="gridColumnsClass">
+      <div v-if="viewMode === 'grid'" class="grid gap-3 p-1.5" :class="gridColumnsClass">
         <PhotoCard
           v-for="item in group.items"
           :key="item.id"
           :memory="item"
           :selected="selectedIds.includes(item.id)"
-          :multi-count="selectedIds.length"
+          :is-trash="props.isTrash"
+          :is-flying-out="props.flyingIds.includes(item.id)"
           @select="emit('select', $event)"
           @open="emit('open', $event)"
           @toggle-favorite="emit('toggleFavorite', $event)"
+          @swipe-trash="emit('swipeTrash', $event)"
+          @swipe-restore="emit('swipeRestore', $event)"
         />
       </div>
 
       <!-- Minimal List Mode -->
       <div
         v-else
-        class="flex flex-col divide-y divide-neutral-900/5 rounded-xl border border-neutral-900/6 bg-white/70"
+        class="flex flex-col divide-y divide-neutral-900/5 rounded-xl border border-neutral-900/6 bg-white/75"
       >
         <div
           v-for="item in group.items"
@@ -111,7 +123,16 @@ const groupedMemories = computed<DateGroup[]>(() => {
           @keydown.enter.prevent="emit('open', item.id)"
         >
           <div class="flex min-w-0 items-center gap-3">
+            <video
+              v-if="item.mediaType === 'video'"
+              :src="`${item.src}#t=0.5`"
+              preload="metadata"
+              muted
+              playsinline
+              class="size-10 shrink-0 rounded-lg bg-neutral-200 object-cover"
+            />
             <img
+              v-else
               :src="item.src"
               :alt="item.filename"
               class="size-10 shrink-0 rounded-lg object-cover"
@@ -120,7 +141,7 @@ const groupedMemories = computed<DateGroup[]>(() => {
               <div class="truncate text-[12.5px] font-medium text-neutral-900">
                 {{ item.filename }}
               </div>
-              <div class="flex items-center gap-2 text-[11px] text-neutral-400">
+              <div class="flex items-center gap-2 text-[11px] text-neutral-500">
                 <span>{{ item.capturedDateLabel }}</span>
                 <span>·</span>
                 <span>{{ item.albumName }}</span>
@@ -131,15 +152,15 @@ const groupedMemories = computed<DateGroup[]>(() => {
           <div class="flex shrink-0 items-center gap-4">
             <span
               v-if="item.mediaType === 'video'"
-              class="inline-flex items-center gap-1 text-[11px] text-neutral-400"
+              class="inline-flex items-center gap-1 text-[11px] text-neutral-500"
             >
               <Film class="size-3" />
               {{ item.durationLabel }}
             </span>
-            <span class="tabular-nums hidden text-[11px] text-neutral-400 sm:inline">
+            <span class="tabular-nums hidden text-[11px] text-neutral-500 sm:inline">
               {{ item.dimensions }}
             </span>
-            <span class="tabular-nums hidden text-[11px] text-neutral-400 md:inline">
+            <span class="tabular-nums hidden text-[11px] text-neutral-500 md:inline">
               {{ item.fileSizeLabel }}
             </span>
             <button
@@ -158,15 +179,27 @@ const groupedMemories = computed<DateGroup[]>(() => {
   </div>
 
   <!-- Clean Empty State -->
-  <div v-else class="flex h-64 flex-col items-center justify-center gap-2 text-center">
-    <ImageOff class="size-6 text-neutral-300" />
-    <p class="text-[13px] font-medium text-neutral-600">No photos</p>
+  <div v-else class="flex h-72 flex-col items-center justify-center gap-2.5 text-center">
+    <ImageOff class="size-7 text-neutral-300" />
+    <p class="text-[13px] font-medium text-neutral-600">
+      {{ hasFilters ? 'No matching items' : 'No images or videos yet' }}
+    </p>
     <button
+      v-if="hasFilters"
       type="button"
-      class="rounded-full border border-neutral-900/10 bg-white px-3 py-1 text-[11.5px] font-medium text-neutral-700 hover:bg-neutral-50"
+      class="rounded-full border border-neutral-900/10 bg-white px-3.5 py-1.5 text-[11.5px] font-medium text-neutral-700 hover:bg-neutral-50"
       @click="emit('clearFilters')"
     >
       Clear filters
+    </button>
+    <button
+      v-else-if="!isTrash"
+      type="button"
+      class="inline-flex items-center gap-1.5 rounded-full bg-neutral-900 px-4 py-1.5 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
+      @click="emit('requestImport')"
+    >
+      <Upload class="size-3.5" />
+      <span>Import Images &amp; Videos</span>
     </button>
   </div>
 </template>

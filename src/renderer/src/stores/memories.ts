@@ -1,23 +1,40 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { SAMPLE_ALBUMS, SAMPLE_MEMORIES } from '@/data/sampleMemories'
+import { formatStorageBytes } from '@/lib/utils'
 import type {
   AlbumItem,
+  FlyRect,
+  FlyToTrashJob,
   MediaFilter,
   MemoryItem,
   NavSectionId,
   SortMode,
+  ToastMessage,
   ViewMode
 } from '@/types/memory'
+import type {
+  DbAlbumDTO,
+  DbPhotoDTO,
+  ImportMediaResultDTO,
+  LibrarySnapshotDTO
+} from '../../../preload/memories'
+
+function toMediaUrl(photoId: string): string {
+  return `our-media://file/${encodeURIComponent(photoId)}`
+}
 
 export const useMemoriesStore = defineStore('memories', () => {
-  const memories = ref<MemoryItem[]>(SAMPLE_MEMORIES.map((item) => ({ ...item })))
-  const albums = ref<AlbumItem[]>(SAMPLE_ALBUMS.map((album) => ({ ...album })))
+  const memories = ref<MemoryItem[]>([])
+  const albums = ref<AlbumItem[]>([])
+  const photoAlbumLinks = ref<Array<{ photoId: string; albumId: string }>>([])
+
+  const isLoading = ref<boolean>(true)
+  const isMutating = ref<boolean>(false)
 
   const activeSection = ref<NavSectionId>('library')
   const searchQuery = ref('')
-  const selectedPhotoId = ref<string>('mem-01')
-  const selectedIds = ref<string[]>(['mem-01'])
+  const selectedPhotoId = ref<string | null>(null)
+  const selectedIds = ref<string[]>([])
   const selectedAlbumId = ref<string | null>(null)
 
   const viewMode = ref<ViewMode>('grid')
@@ -29,6 +46,210 @@ export const useMemoriesStore = defineStore('memories', () => {
   const isDetailsOpen = ref<boolean>(true)
   const isImportModalOpen = ref<boolean>(false)
   const isMemoryViewerOpen = ref<boolean>(false)
+  const isCreateAlbumModalOpen = ref<boolean>(false)
+  const isAddToAlbumSheetOpen = ref<boolean>(false)
+  const isConfirmTrashOpen = ref<boolean>(false)
+  const albumActionTargetId = ref<string | null>(null)
+  const isRenameAlbumModalOpen = ref<boolean>(false)
+  const isDeleteAlbumModalOpen = ref<boolean>(false)
+  const isAddPhotosToAlbumModalOpen = ref<boolean>(false)
+  const flyToTrashJob = ref<FlyToTrashJob | null>(null)
+  const flyingPhotoIds = ref<string[]>([])
+
+  const toast = ref<ToastMessage | null>(null)
+  let toastSeq = 0
+
+  function showToast(type: 'success' | 'error', text: string): void {
+    const id = ++toastSeq
+    toast.value = { id, type, text }
+    window.setTimeout(() => {
+      if (toast.value?.id === id) {
+        toast.value = null
+      }
+    }, 3400)
+  }
+
+  function applySnapshot(snapshot: LibrarySnapshotDTO): void {
+    const albumNameMap = new Map<string, string>(snapshot.albums.map((a) => [a.id, a.name]))
+    const photoSrcMap = new Map<string, string>()
+
+    const nextPhotos: MemoryItem[] = snapshot.photos.map((dto: DbPhotoDTO) => {
+      const src = toMediaUrl(dto.id)
+      photoSrcMap.set(dto.id, src)
+      const primaryAlbumId = dto.albumIds[0] ?? ''
+      const albumNames = dto.albumIds
+        .map((id) => albumNameMap.get(id))
+        .filter((n): n is string => Boolean(n))
+
+      return {
+        id: dto.id,
+        filename: dto.filename,
+        title: dto.title,
+        caption: dto.caption,
+        assetKey: dto.assetKey,
+        src,
+        mediaType: dto.mediaType,
+        fileType: dto.fileType,
+        capturedAt: dto.capturedAt,
+        capturedDateLabel: dto.capturedDateLabel,
+        capturedTimeLabel: dto.capturedTimeLabel,
+        dimensions: dto.dimensions,
+        fileSizeBytes: dto.fileSizeBytes,
+        fileSizeLabel: dto.fileSizeLabel,
+        albumIds: dto.albumIds,
+        albumId: primaryAlbumId,
+        albumName: albumNames.join(', ') || 'Library',
+        isFavorite: dto.isFavorite,
+        isFeaturedOfDay: dto.isFeaturedOfDay,
+        isRecentlyAdded: dto.isRecentlyAdded,
+        isDuplicate: dto.isDuplicate,
+        isTrashed: dto.isTrashed,
+        locationName: dto.locationName,
+        filePath: dto.filePath,
+        camera: dto.camera,
+        durationLabel: dto.durationLabel
+      }
+    })
+
+    const nextAlbums: AlbumItem[] = snapshot.albums.map((dto: DbAlbumDTO) => {
+      const albumActivePhotos = nextPhotos.filter(
+        (p) => !p.isTrashed && !p.isDuplicate && p.albumIds.includes(dto.id)
+      )
+
+      let coverSrc: string
+      if (dto.coverPhotoId && photoSrcMap.has(dto.coverPhotoId)) {
+        coverSrc = photoSrcMap.get(dto.coverPhotoId) ?? ''
+      } else {
+        coverSrc = albumActivePhotos[0]?.src ?? ''
+      }
+
+      const orderedCovers: string[] = []
+      if (dto.coverPhotoId) {
+        const explicitCover = albumActivePhotos.find((p) => p.id === dto.coverPhotoId)
+        if (explicitCover) {
+          orderedCovers.push(explicitCover.src)
+        }
+      }
+      for (const p of albumActivePhotos) {
+        if (!orderedCovers.includes(p.src) && orderedCovers.length < 3) {
+          orderedCovers.push(p.src)
+        }
+      }
+
+      return {
+        id: dto.id,
+        name: dto.name,
+        coverPhotoId: dto.coverPhotoId,
+        coverSrc,
+        coverPhotos: orderedCovers,
+        photoCount: dto.photoCount,
+        isPinned: dto.isPinned,
+        createdAt: dto.createdAt,
+        updatedAt: dto.updatedAt
+      }
+    })
+
+    memories.value = nextPhotos
+    albums.value = nextAlbums
+    photoAlbumLinks.value = snapshot.photoAlbums.map((l) => ({
+      photoId: l.photoId,
+      albumId: l.albumId
+    }))
+  }
+
+  async function initializeLibrary(): Promise<void> {
+    isLoading.value = true
+    try {
+      const api = window.api?.memories
+      if (!api) return
+      const res = await api.getSnapshot()
+      if (res.ok) {
+        applySnapshot(res.data)
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to load library.')
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  function handleImportResponse(result: ImportMediaResultDTO): void {
+    applySnapshot(result.snapshot)
+    isImportModalOpen.value = false
+    if (result.canceled) return
+
+    if (result.importedCount > 0) {
+      const skippedNote =
+        result.skippedCount > 0 ? ` (${result.skippedCount} already imported)` : ''
+      showToast(
+        'success',
+        `Imported ${result.importedCount} ${result.importedCount === 1 ? 'item' : 'items'}${skippedNote}`
+      )
+    } else if (result.skippedCount > 0) {
+      showToast('success', 'All selected files are already in your library')
+    } else {
+      showToast('error', 'No supported image or video files found')
+    }
+  }
+
+  async function importFiles(): Promise<void> {
+    if (isMutating.value) return
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.pickAndImportFiles()
+      if (res.ok) {
+        handleImportResponse(res.data)
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to import files.')
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function importFolder(): Promise<void> {
+    if (isMutating.value) return
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.pickAndImportFolder()
+      if (res.ok) {
+        handleImportResponse(res.data)
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to import folder.')
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function importDroppedFiles(fileList: FileList): Promise<void> {
+    if (isMutating.value || fileList.length === 0) return
+    const paths = Array.from(fileList)
+      .map((file) => window.api.memories.getFilePath(file))
+      .filter(Boolean)
+
+    if (paths.length === 0) return
+
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.importPaths(paths)
+      if (res.ok) {
+        handleImportResponse(res.data)
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to import dropped files.')
+    } finally {
+      isMutating.value = false
+    }
+  }
 
   const activeMemories = computed(() => memories.value.filter((item) => !item.isTrashed))
 
@@ -54,12 +275,13 @@ export const useMemoriesStore = defineStore('memories', () => {
 
   const trashCount = computed(() => memories.value.filter((item) => item.isTrashed).length)
 
+  const selectedPhotos = computed<MemoryItem[]>(() =>
+    memories.value.filter((item) => selectedIds.value.includes(item.id))
+  )
+
   const selectedPhoto = computed<MemoryItem | null>(() => {
-    return (
-      memories.value.find((item) => item.id === selectedPhotoId.value) ??
-      visibleMemories.value[0] ??
-      null
-    )
+    if (!selectedPhotoId.value) return null
+    return memories.value.find((item) => item.id === selectedPhotoId.value) ?? null
   })
 
   const selectedAlbum = computed<AlbumItem | null>(() => {
@@ -67,14 +289,11 @@ export const useMemoriesStore = defineStore('memories', () => {
     return albums.value.find((album) => album.id === selectedAlbumId.value) ?? null
   })
 
-  const albumsWithLiveCounts = computed<AlbumItem[]>(() => {
-    return albums.value.map((album) => ({
-      ...album,
-      photoCount: activeMemories.value.filter(
-        (item) => !item.isDuplicate && item.albumId === album.id
-      ).length
-    }))
-  })
+  const albumsWithLiveCounts = computed<AlbumItem[]>(() => albums.value)
+
+  const allSelectedAreFavorites = computed(
+    () => selectedPhotos.value.length > 0 && selectedPhotos.value.every((photo) => photo.isFavorite)
+  )
 
   function matchesSearch(item: MemoryItem, query: string): boolean {
     const q = query.trim().toLowerCase()
@@ -110,15 +329,15 @@ export const useMemoriesStore = defineStore('memories', () => {
       case 'albums':
         list = selectedAlbumId.value
           ? activeMemories.value.filter(
-              (item) => !item.isDuplicate && item.albumId === selectedAlbumId.value
+              (item) => !item.isDuplicate && item.albumIds.includes(selectedAlbumId.value as string)
             )
-          : activeMemories.value.filter((item) => !item.isDuplicate)
+          : []
         break
       case 'library':
       default:
         list = selectedAlbumId.value
           ? activeMemories.value.filter(
-              (item) => !item.isDuplicate && item.albumId === selectedAlbumId.value
+              (item) => !item.isDuplicate && item.albumIds.includes(selectedAlbumId.value as string)
             )
           : activeMemories.value.filter((item) => !item.isDuplicate)
         break
@@ -138,6 +357,10 @@ export const useMemoriesStore = defineStore('memories', () => {
   })
 
   const dateRangeLabel = computed(() => {
+    if (activeSection.value === 'albums' && !selectedAlbumId.value) {
+      const count = albums.value.length
+      return `${count} ${count === 1 ? 'album' : 'albums'}`
+    }
     const items = visibleMemories.value
     if (items.length === 0) return '0 items'
     const sorted = [...items].sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))
@@ -151,26 +374,23 @@ export const useMemoriesStore = defineStore('memories', () => {
 
   const storageSummary = computed(() => {
     const usedBytes = memories.value.reduce((sum, item) => sum + item.fileSizeBytes, 0)
-    const usedGb = 18.4 + usedBytes / 1_000_000_000
-    const totalGb = 64
-    const percent = Math.min(100, Math.round((usedGb / totalGb) * 100))
     return {
-      usedLabel: `${usedGb.toFixed(1)} GB`,
-      totalLabel: `${totalGb} GB`,
-      percent
+      usedLabel: formatStorageBytes(usedBytes),
+      itemCount: memories.value.length
     }
   })
 
   function setActiveSection(section: NavSectionId): void {
     activeSection.value = section
-    if (section !== 'albums' && section !== 'library') {
+    if (section !== 'albums') {
       selectedAlbumId.value = null
     }
-    const first = visibleMemories.value[0]
-    if (first && !visibleMemories.value.some((item) => item.id === selectedPhotoId.value)) {
-      selectedPhotoId.value = first.id
-      selectedIds.value = [first.id]
-    }
+    clearSelection()
+  }
+
+  function clearSelection(): void {
+    selectedIds.value = []
+    selectedPhotoId.value = null
   }
 
   function selectPhoto(id: string, options?: { multi?: boolean; range?: boolean }): void {
@@ -190,9 +410,9 @@ export const useMemoriesStore = defineStore('memories', () => {
     if (options?.multi) {
       if (selectedIds.value.includes(id)) {
         const next = selectedIds.value.filter((item) => item !== id)
-        selectedIds.value = next.length > 0 ? next : [id]
+        selectedIds.value = next
         if (selectedPhotoId.value === id) {
-          selectedPhotoId.value = selectedIds.value[selectedIds.value.length - 1]
+          selectedPhotoId.value = next.length > 0 ? next[next.length - 1] : null
         }
       } else {
         selectedIds.value = [...selectedIds.value, id]
@@ -203,14 +423,6 @@ export const useMemoriesStore = defineStore('memories', () => {
 
     selectedPhotoId.value = id
     selectedIds.value = [id]
-  }
-
-  function clearMultiSelection(): void {
-    if (selectedPhotoId.value) {
-      selectedIds.value = [selectedPhotoId.value]
-    } else {
-      selectedIds.value = []
-    }
   }
 
   function stepSelection(delta: number): void {
@@ -224,67 +436,371 @@ export const useMemoriesStore = defineStore('memories', () => {
     selectedIds.value = [nextId]
   }
 
-  function toggleFavorite(id: string): void {
-    const target = memories.value.find((item) => item.id === id)
-    if (!target) return
-    target.isFavorite = !target.isFavorite
-  }
-
-  function toggleFavoriteSelected(): void {
-    const targets = memories.value.filter((item) => selectedIds.value.includes(item.id))
-    if (targets.length === 0) return
-    const shouldFavorite = targets.some((item) => !item.isFavorite)
-    targets.forEach((item) => {
-      item.isFavorite = shouldFavorite
-    })
-  }
-
   function selectAlbum(albumId: string | null): void {
-    selectedAlbumId.value = selectedAlbumId.value === albumId ? null : albumId
-    const first = visibleMemories.value[0]
-    if (first) {
-      selectedPhotoId.value = first.id
-      selectedIds.value = [first.id]
+    selectedAlbumId.value = albumId
+    clearSelection()
+  }
+
+  async function toggleFavorite(id: string): Promise<void> {
+    const target = memories.value.find((item) => item.id === id)
+    if (!target || isMutating.value) return
+    const nextState = !target.isFavorite
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.setFavorites([id], nextState)
+      if (res.ok) {
+        applySnapshot(res.data)
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to update favorite.')
+    } finally {
+      isMutating.value = false
     }
   }
 
-  function assignAlbum(photoId: string, albumId: string): void {
+  async function bulkToggleFavorites(): Promise<void> {
+    if (selectedIds.value.length === 0 || isMutating.value) return
+    const ids = [...selectedIds.value]
+    const shouldFavorite = !allSelectedAreFavorites.value
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.setFavorites(ids, shouldFavorite)
+      if (res.ok) {
+        applySnapshot(res.data)
+        const countLabel = `${ids.length} ${ids.length === 1 ? 'item' : 'items'}`
+        showToast(
+          'success',
+          shouldFavorite
+            ? `Added ${countLabel} to Favorites`
+            : `Removed ${countLabel} from Favorites`
+        )
+        clearSelection()
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to update favorites.')
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function createAlbum(input: {
+    name: string
+    coverPhotoId?: string | null
+    attachSelected?: boolean
+  }): Promise<boolean> {
+    if (isMutating.value) return false
+    const trimmed = input.name.trim()
+    if (!trimmed) {
+      showToast('error', 'Album name is required.')
+      return false
+    }
+
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.createAlbum({
+        name: trimmed,
+        coverPhotoId: input.coverPhotoId ?? null,
+        photoIds: input.attachSelected ? [...selectedIds.value] : []
+      })
+      if (res.ok) {
+        applySnapshot(res.data.snapshot)
+        isCreateAlbumModalOpen.value = false
+        showToast('success', `Created album “${res.data.album.name}”`)
+        if (input.attachSelected && selectedIds.value.length > 0) {
+          clearSelection()
+        }
+        return true
+      } else {
+        showToast('error', res.error)
+        return false
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to create album.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function addSelectedToAlbum(albumId: string, overrideIds?: string[]): Promise<boolean> {
+    const ids = overrideIds && overrideIds.length > 0 ? [...overrideIds] : [...selectedIds.value]
+    if (ids.length === 0 || isMutating.value) return false
+
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.addToAlbum(ids, albumId)
+      if (res.ok) {
+        applySnapshot(res.data.snapshot)
+        isAddToAlbumSheetOpen.value = false
+        const { addedCount, alreadyInAlbumCount, albumName } = res.data
+        if (addedCount > 0) {
+          const suffix = alreadyInAlbumCount > 0 ? ` (${alreadyInAlbumCount} already included)` : ''
+          showToast(
+            'success',
+            `Added ${addedCount} ${addedCount === 1 ? 'item' : 'items'} to “${albumName}”${suffix}`
+          )
+        } else {
+          showToast('success', `Selected items are already in “${albumName}”`)
+        }
+        if (!overrideIds) {
+          clearSelection()
+        }
+        return true
+      } else {
+        showToast('error', res.error)
+        return false
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to add to album.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function importIntoAlbum(albumId: string): Promise<boolean> {
+    if (isMutating.value) return false
+    const album = albums.value.find((a) => a.id === albumId)
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.pickAndImportIntoAlbum(albumId)
+      if (!res.ok) {
+        showToast('error', res.error)
+        return false
+      }
+      applySnapshot(res.data.snapshot)
+      if (res.data.canceled) return false
+
+      const albumTitle = album?.name ?? 'album'
+      if (res.data.importedCount > 0) {
+        showToast(
+          'success',
+          `Imported ${res.data.importedCount} ${res.data.importedCount === 1 ? 'item' : 'items'} into “${albumTitle}”`
+        )
+        return true
+      }
+      if (res.data.skippedCount > 0) {
+        showToast('success', `Linked matching files to “${albumTitle}”`)
+        return true
+      }
+      showToast('error', 'No supported image or video files found')
+      return false
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to import into album.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function renameAlbum(albumId: string, newName: string): Promise<boolean> {
+    if (isMutating.value) return false
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.renameAlbum(albumId, newName)
+      if (res.ok) {
+        applySnapshot(res.data.snapshot)
+        isRenameAlbumModalOpen.value = false
+        albumActionTargetId.value = null
+        showToast('success', `Renamed album to “${res.data.album.name}”`)
+        return true
+      } else {
+        showToast('error', res.error)
+        return false
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to rename album.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function deleteAlbum(albumId: string): Promise<boolean> {
+    if (isMutating.value) return false
+    const album = albums.value.find((a) => a.id === albumId)
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.deleteAlbum(albumId)
+      if (res.ok) {
+        applySnapshot(res.data)
+        if (selectedAlbumId.value === albumId) {
+          selectedAlbumId.value = null
+        }
+        isDeleteAlbumModalOpen.value = false
+        albumActionTargetId.value = null
+        showToast('success', `Deleted album${album ? ` “${album.name}”` : ''}`)
+        return true
+      } else {
+        showToast('error', res.error)
+        return false
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to delete album.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function toggleAlbumPin(albumId: string): Promise<void> {
+    if (isMutating.value) return
     const album = albums.value.find((a) => a.id === albumId)
     if (!album) return
-    const idsToUpdate = selectedIds.value.includes(photoId) ? selectedIds.value : [photoId]
-    memories.value.forEach((photo) => {
-      if (idsToUpdate.includes(photo.id)) {
-        photo.albumId = album.id
-        photo.albumName = album.name
+    const nextPinned = !album.isPinned
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.setAlbumPinned(albumId, nextPinned)
+      if (res.ok) {
+        applySnapshot(res.data)
+        showToast('success', nextPinned ? `Pinned “${album.name}”` : `Unpinned “${album.name}”`)
+      } else {
+        showToast('error', res.error)
       }
-    })
-  }
-
-  function moveToTrash(id: string): void {
-    const ids = selectedIds.value.includes(id) ? selectedIds.value : [id]
-    memories.value.forEach((item) => {
-      if (ids.includes(item.id)) {
-        item.isTrashed = true
-      }
-    })
-    const next = visibleMemories.value[0]
-    if (next) {
-      selectedPhotoId.value = next.id
-      selectedIds.value = [next.id]
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to update pin.')
+    } finally {
+      isMutating.value = false
     }
   }
 
-  function restoreFromTrash(id: string): void {
-    const ids = selectedIds.value.includes(id) ? selectedIds.value : [id]
-    memories.value.forEach((item) => {
-      if (ids.includes(item.id)) {
-        item.isTrashed = false
+  async function confirmMoveSelectedToTrash(): Promise<void> {
+    if (selectedIds.value.length === 0 || isMutating.value) return
+    const ids = [...selectedIds.value]
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.moveToTrash(ids)
+      if (res.ok) {
+        applySnapshot(res.data)
+        isConfirmTrashOpen.value = false
+        showToast('success', `Moved ${ids.length} ${ids.length === 1 ? 'item' : 'items'} to Trash`)
+        clearSelection()
+      } else {
+        showToast('error', res.error)
       }
-    })
-    const next = visibleMemories.value[0]
-    if (next) {
-      selectedPhotoId.value = next.id
-      selectedIds.value = [next.id]
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to move to Trash.')
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  function startSwipeTrashAnimation(swipedId: string, originRect: FlyRect): void {
+    if (isMutating.value || flyToTrashJob.value) return
+    const swipedPhoto = memories.value.find((item) => item.id === swipedId)
+    if (!swipedPhoto || swipedPhoto.isTrashed) return
+
+    const useMultiSelection = selectedIds.value.length > 1 && selectedIds.value.includes(swipedId)
+
+    const targetIds = useMultiSelection
+      ? selectedIds.value.filter((id) => {
+          const item = memories.value.find((m) => m.id === id)
+          return Boolean(item && !item.isTrashed)
+        })
+      : [swipedId]
+
+    if (targetIds.length === 0) return
+
+    const orderedIds = [swipedId, ...targetIds.filter((id) => id !== swipedId)]
+    const previews = orderedIds
+      .slice(0, 3)
+      .map((id) => memories.value.find((m) => m.id === id))
+      .filter((m): m is MemoryItem => Boolean(m))
+      .map((m) => ({ src: m.src, mediaType: m.mediaType }))
+
+    flyingPhotoIds.value = orderedIds
+    flyToTrashJob.value = {
+      photoIds: orderedIds,
+      previews,
+      count: orderedIds.length,
+      originRect
+    }
+  }
+
+  async function finalizeFlyToTrashJob(): Promise<void> {
+    const job = flyToTrashJob.value
+    if (!job || isMutating.value) return
+
+    const plainIds = [...job.photoIds]
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.moveToTrash(plainIds)
+      if (res.ok) {
+        applySnapshot(res.data)
+        selectedIds.value = selectedIds.value.filter((id) => !plainIds.includes(id))
+        if (selectedPhotoId.value && plainIds.includes(selectedPhotoId.value)) {
+          selectedPhotoId.value =
+            selectedIds.value.length > 0 ? selectedIds.value[selectedIds.value.length - 1] : null
+        }
+        showToast('success', `Moved ${job.count} ${job.count === 1 ? 'item' : 'items'} to Trash`)
+      } else {
+        flyingPhotoIds.value = []
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      flyingPhotoIds.value = []
+      showToast('error', error instanceof Error ? error.message : 'Failed to move to Trash.')
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  function clearFlyToTrashJob(): void {
+    flyToTrashJob.value = null
+    flyingPhotoIds.value = []
+  }
+
+  async function movePhotoToTrash(id: string): Promise<void> {
+    if (isMutating.value) return
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.moveToTrash([id])
+      if (res.ok) {
+        applySnapshot(res.data)
+        selectedIds.value = selectedIds.value.filter((item) => item !== id)
+        if (selectedPhotoId.value === id) {
+          selectedPhotoId.value =
+            selectedIds.value.length > 0 ? selectedIds.value[selectedIds.value.length - 1] : null
+        }
+        showToast('success', 'Moved item to Trash')
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to move to Trash.')
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function restorePhotos(ids: string[]): Promise<void> {
+    const plainIds = [...ids]
+    if (plainIds.length === 0 || isMutating.value) return
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.restoreFromTrash(plainIds)
+      if (res.ok) {
+        applySnapshot(res.data)
+        selectedIds.value = selectedIds.value.filter((item) => !plainIds.includes(item))
+        if (selectedPhotoId.value && plainIds.includes(selectedPhotoId.value)) {
+          selectedPhotoId.value =
+            selectedIds.value.length > 0 ? selectedIds.value[selectedIds.value.length - 1] : null
+        }
+        showToast(
+          'success',
+          `Restored ${plainIds.length} ${plainIds.length === 1 ? 'item' : 'items'}`
+        )
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to restore items.')
+    } finally {
+      isMutating.value = false
     }
   }
 
@@ -341,9 +857,68 @@ export const useMemoriesStore = defineStore('memories', () => {
     isImportModalOpen.value = false
   }
 
+  function openCreateAlbumModal(): void {
+    isCreateAlbumModalOpen.value = true
+  }
+
+  function closeCreateAlbumModal(): void {
+    isCreateAlbumModalOpen.value = false
+  }
+
+  function openAddToAlbumSheet(): void {
+    if (selectedIds.value.length === 0) return
+    isAddToAlbumSheetOpen.value = true
+  }
+
+  function closeAddToAlbumSheet(): void {
+    isAddToAlbumSheetOpen.value = false
+  }
+
+  function openTrashConfirm(): void {
+    if (selectedIds.value.length === 0) return
+    isConfirmTrashOpen.value = true
+  }
+
+  function closeTrashConfirm(): void {
+    isConfirmTrashOpen.value = false
+  }
+
+  function openRenameAlbumModal(albumId: string): void {
+    albumActionTargetId.value = albumId
+    isRenameAlbumModalOpen.value = true
+  }
+
+  function closeRenameAlbumModal(): void {
+    isRenameAlbumModalOpen.value = false
+    albumActionTargetId.value = null
+  }
+
+  function openDeleteAlbumModal(albumId: string): void {
+    albumActionTargetId.value = albumId
+    isDeleteAlbumModalOpen.value = true
+  }
+
+  function closeDeleteAlbumModal(): void {
+    isDeleteAlbumModalOpen.value = false
+    albumActionTargetId.value = null
+  }
+
+  function openAddPhotosToAlbumModal(albumId: string): void {
+    albumActionTargetId.value = albumId
+    isAddPhotosToAlbumModalOpen.value = true
+  }
+
+  function closeAddPhotosToAlbumModal(): void {
+    isAddPhotosToAlbumModalOpen.value = false
+    albumActionTargetId.value = null
+  }
+
   return {
     memories,
     albums,
+    photoAlbumLinks,
+    isLoading,
+    isMutating,
     activeSection,
     searchQuery,
     selectedPhotoId,
@@ -357,6 +932,16 @@ export const useMemoriesStore = defineStore('memories', () => {
     isDetailsOpen,
     isImportModalOpen,
     isMemoryViewerOpen,
+    isCreateAlbumModalOpen,
+    isAddToAlbumSheetOpen,
+    isConfirmTrashOpen,
+    albumActionTargetId,
+    isRenameAlbumModalOpen,
+    isDeleteAlbumModalOpen,
+    isAddPhotosToAlbumModalOpen,
+    flyToTrashJob,
+    flyingPhotoIds,
+    toast,
     activeMemories,
     libraryCount,
     videosCount,
@@ -364,22 +949,38 @@ export const useMemoriesStore = defineStore('memories', () => {
     recentlyAddedCount,
     duplicatesCount,
     trashCount,
+    selectedPhotos,
     selectedPhoto,
     selectedAlbum,
     albumsWithLiveCounts,
+    allSelectedAreFavorites,
     visibleMemories,
     dateRangeLabel,
     storageSummary,
+    initializeLibrary,
+    importFiles,
+    importFolder,
+    importDroppedFiles,
+    showToast,
     setActiveSection,
+    clearSelection,
     selectPhoto,
-    clearMultiSelection,
     stepSelection,
-    toggleFavorite,
-    toggleFavoriteSelected,
     selectAlbum,
-    assignAlbum,
-    moveToTrash,
-    restoreFromTrash,
+    toggleFavorite,
+    bulkToggleFavorites,
+    createAlbum,
+    addSelectedToAlbum,
+    importIntoAlbum,
+    renameAlbum,
+    deleteAlbum,
+    toggleAlbumPin,
+    startSwipeTrashAnimation,
+    finalizeFlyToTrashJob,
+    clearFlyToTrashJob,
+    movePhotoToTrash,
+    confirmMoveSelectedToTrash,
+    restorePhotos,
     openViewer,
     closeViewer,
     viewerStep,
@@ -388,6 +989,18 @@ export const useMemoriesStore = defineStore('memories', () => {
     cycleSortMode,
     toggleDetailsPanel,
     openImportPlaceholder,
-    closeImportPlaceholder
+    closeImportPlaceholder,
+    openCreateAlbumModal,
+    closeCreateAlbumModal,
+    openAddToAlbumSheet,
+    closeAddToAlbumSheet,
+    openTrashConfirm,
+    closeTrashConfirm,
+    openRenameAlbumModal,
+    closeRenameAlbumModal,
+    openDeleteAlbumModal,
+    closeDeleteAlbumModal,
+    openAddPhotosToAlbumModal,
+    closeAddPhotosToAlbumModal
   }
 })

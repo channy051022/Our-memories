@@ -1,7 +1,123 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { Readable } from 'node:stream'
+import { app, shell, BrowserWindow, dialog, ipcMain, protocol } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import {
+  MemoriesDatabase,
+  type CreateAlbumInput,
+  type ImportMediaResultDTO
+} from './database/memoriesDb'
+import {
+  collectSupportedMediaPaths,
+  extractMediaMetadata,
+  getMediaMimeType,
+  IMAGE_EXTENSIONS,
+  VIDEO_EXTENSIONS
+} from './services/mediaImporter'
+
+let memoriesDb: MemoriesDatabase | null = null
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'our-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true
+    }
+  }
+])
+
+function getDb(): MemoriesDatabase {
+  if (!memoriesDb) {
+    throw new Error('Memories database is not initialized.')
+  }
+  return memoriesDb
+}
+
+function handleSafe<T>(fn: () => T): { ok: true; data: T } | { ok: false; error: string } {
+  try {
+    return { ok: true, data: fn() }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Unexpected database error.'
+    }
+  }
+}
+
+async function handleSafeAsync<T>(
+  fn: () => Promise<T>
+): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  try {
+    return { ok: true, data: await fn() }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Unexpected operation error.'
+    }
+  }
+}
+
+function createLocalMediaResponse(filePath: string, request: Request): Response {
+  const stats = statSync(filePath)
+  const fileSize = stats.size
+  const mimeType = getMediaMimeType(filePath)
+  const rangeHeader = request.headers.get('range')
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0
+      const end = match[2] ? Math.min(Number(match[2]), fileSize - 1) : fileSize - 1
+      if (start >= fileSize || end < start) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${fileSize}` }
+        })
+      }
+
+      const chunkSize = end - start + 1
+      const stream = Readable.toWeb(
+        createReadStream(filePath, { start, end })
+      ) as ReadableStream<Uint8Array>
+
+      return new Response(stream, {
+        status: 206,
+        headers: {
+          'Content-Type': mimeType,
+          'Content-Length': String(chunkSize),
+          'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+          'Accept-Ranges': 'bytes'
+        }
+      })
+    }
+  }
+
+  const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream<Uint8Array>
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': mimeType,
+      'Content-Length': String(fileSize),
+      'Accept-Ranges': 'bytes'
+    }
+  })
+}
+
+function importFromPaths(
+  rawPaths: string[],
+  targetAlbumId?: string
+): Omit<ImportMediaResultDTO, 'canceled'> {
+  const filePaths = collectSupportedMediaPaths(rawPaths)
+  const records = filePaths
+    .map((filePath) => extractMediaMetadata(filePath))
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+  return getDb().importMediaFiles(records, targetAlbumId)
+}
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -54,6 +170,23 @@ function createWindow(): void {
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
 
+  memoriesDb = new MemoriesDatabase(join(app.getPath('userData'), 'our-memories.db'))
+
+  // Serve only imported photos/videos registered in SQLite via our-media://file/<photoId>
+  protocol.handle('our-media', (request) => {
+    try {
+      const url = new URL(request.url)
+      const photoId = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const filePath = memoriesDb?.getPhotoFilePath(photoId)
+      if (!filePath || !existsSync(filePath)) {
+        return new Response('Not Found', { status: 404 })
+      }
+      return createLocalMediaResponse(filePath, request)
+    } catch {
+      return new Response('Bad Request', { status: 400 })
+    }
+  })
+
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
@@ -85,11 +218,219 @@ app.whenReady().then(() => {
     BrowserWindow.fromWebContents(event.sender)?.close()
   })
 
+  // Memories & Albums SQLite IPC
+  ipcMain.handle('memories:get-snapshot', () => {
+    return handleSafe(() => getDb().getSnapshot())
+  })
+
+  ipcMain.handle('memories:pick-and-import-files', (event) => {
+    return handleSafeAsync(async () => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const allExts = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS].map((ext) => ext.slice(1))
+      const imageExts = [...IMAGE_EXTENSIONS].map((ext) => ext.slice(1))
+      const videoExts = [...VIDEO_EXTENSIONS].map((ext) => ext.slice(1))
+
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Import Images & Videos',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: 'Images & Videos', extensions: allExts },
+          { name: 'Images', extensions: imageExts },
+          { name: 'Videos', extensions: videoExts }
+        ]
+      }
+
+      const result = win
+        ? await dialog.showOpenDialog(win, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return {
+          canceled: true,
+          importedCount: 0,
+          skippedCount: 0,
+          snapshot: getDb().getSnapshot()
+        }
+      }
+
+      return {
+        canceled: false,
+        ...importFromPaths(result.filePaths)
+      }
+    })
+  })
+
+  ipcMain.handle('memories:pick-and-import-folder', (event) => {
+    return handleSafeAsync(async () => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Import Folder',
+        properties: ['openDirectory', 'multiSelections']
+      }
+
+      const result = win
+        ? await dialog.showOpenDialog(win, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return {
+          canceled: true,
+          importedCount: 0,
+          skippedCount: 0,
+          snapshot: getDb().getSnapshot()
+        }
+      }
+
+      return {
+        canceled: false,
+        ...importFromPaths(result.filePaths)
+      }
+    })
+  })
+
+  ipcMain.handle('memories:import-paths', (_event, payload: { paths: string[] }) => {
+    return handleSafe(() => {
+      if (!payload || !Array.isArray(payload.paths)) {
+        throw new Error('Invalid import paths payload.')
+      }
+      return {
+        canceled: false,
+        ...importFromPaths(payload.paths)
+      }
+    })
+  })
+
+  ipcMain.handle(
+    'memories:set-favorites',
+    (_event, payload: { photoIds: string[]; isFavorite: boolean }) => {
+      return handleSafe(() => {
+        if (!payload || !Array.isArray(payload.photoIds)) {
+          throw new Error('Invalid favorites payload.')
+        }
+        return getDb().setFavorites(payload.photoIds, Boolean(payload.isFavorite))
+      })
+    }
+  )
+
+  ipcMain.handle('memories:create-album', (_event, payload: CreateAlbumInput) => {
+    return handleSafe(() => {
+      if (!payload || typeof payload.name !== 'string') {
+        throw new Error('Invalid album payload.')
+      }
+      return getDb().createAlbum(payload)
+    })
+  })
+
+  ipcMain.handle('memories:rename-album', (_event, payload: { albumId: string; name: string }) => {
+    return handleSafe(() => {
+      if (!payload || typeof payload.albumId !== 'string' || typeof payload.name !== 'string') {
+        throw new Error('Invalid rename album payload.')
+      }
+      return getDb().renameAlbum(payload.albumId, payload.name)
+    })
+  })
+
+  ipcMain.handle('memories:delete-album', (_event, payload: { albumId: string }) => {
+    return handleSafe(() => {
+      if (!payload || typeof payload.albumId !== 'string') {
+        throw new Error('Invalid delete album payload.')
+      }
+      return getDb().deleteAlbum(payload.albumId)
+    })
+  })
+
+  ipcMain.handle(
+    'memories:set-album-pinned',
+    (_event, payload: { albumId: string; isPinned: boolean }) => {
+      return handleSafe(() => {
+        if (!payload || typeof payload.albumId !== 'string') {
+          throw new Error('Invalid pin album payload.')
+        }
+        return getDb().setAlbumPinned(payload.albumId, Boolean(payload.isPinned))
+      })
+    }
+  )
+
+  ipcMain.handle('memories:pick-and-import-into-album', (event, payload: { albumId: string }) => {
+    return handleSafeAsync(async () => {
+      if (!payload || typeof payload.albumId !== 'string') {
+        throw new Error('Invalid album import payload.')
+      }
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const allExts = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS].map((ext) => ext.slice(1))
+      const imageExts = [...IMAGE_EXTENSIONS].map((ext) => ext.slice(1))
+      const videoExts = [...VIDEO_EXTENSIONS].map((ext) => ext.slice(1))
+
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Add Images & Videos to Album',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: 'Images & Videos', extensions: allExts },
+          { name: 'Images', extensions: imageExts },
+          { name: 'Videos', extensions: videoExts }
+        ]
+      }
+
+      const result = win
+        ? await dialog.showOpenDialog(win, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return {
+          canceled: true,
+          importedCount: 0,
+          skippedCount: 0,
+          snapshot: getDb().getSnapshot()
+        }
+      }
+
+      return {
+        canceled: false,
+        ...importFromPaths(result.filePaths, payload.albumId)
+      }
+    })
+  })
+
+  ipcMain.handle(
+    'memories:add-to-album',
+    (_event, payload: { photoIds: string[]; albumId: string }) => {
+      return handleSafe(() => {
+        if (!payload || !Array.isArray(payload.photoIds) || typeof payload.albumId !== 'string') {
+          throw new Error('Invalid add-to-album payload.')
+        }
+        return getDb().addPhotosToAlbum(payload.photoIds, payload.albumId)
+      })
+    }
+  )
+
+  ipcMain.handle('memories:move-to-trash', (_event, payload: { photoIds: string[] }) => {
+    return handleSafe(() => {
+      if (!payload || !Array.isArray(payload.photoIds)) {
+        throw new Error('Invalid move-to-trash payload.')
+      }
+      return getDb().movePhotosToTrash(payload.photoIds)
+    })
+  })
+
+  ipcMain.handle('memories:restore-from-trash', (_event, payload: { photoIds: string[] }) => {
+    return handleSafe(() => {
+      if (!payload || !Array.isArray(payload.photoIds)) {
+        throw new Error('Invalid restore payload.')
+      }
+      return getDb().restorePhotosFromTrash(payload.photoIds)
+    })
+  })
+
   createWindow()
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('will-quit', () => {
+  memoriesDb?.close()
+  memoriesDb = null
 })
 
 app.on('window-all-closed', () => {

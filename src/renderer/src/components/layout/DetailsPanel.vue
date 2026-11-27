@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { animate } from 'motion'
-import { Heart, Maximize2, PanelRightClose, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { FolderPlus, Heart, Maximize2, PanelRightClose, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { useMemoriesStore } from '@/stores/memories'
 
 const store = useMemoriesStore()
 const photo = computed(() => store.selectedPhoto)
 const previewEl = ref<HTMLElement | null>(null)
+
+const photoAlbums = computed(() => {
+  if (!photo.value) return []
+  return store.albums.filter((album) => photo.value?.albumIds.includes(album.id))
+})
 
 watch(
   () => photo.value?.id,
@@ -20,12 +25,6 @@ watch(
     }
   }
 )
-
-function handleAlbumChange(event: Event): void {
-  if (!photo.value) return
-  const target = event.target as HTMLSelectElement
-  store.assignAlbum(photo.value.id, target.value)
-}
 </script>
 
 <template>
@@ -50,12 +49,20 @@ function handleAlbumChange(event: Event): void {
     </div>
 
     <div v-if="photo" class="minimal-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-      <!-- Larger Photo Preview -->
+      <!-- Larger Photo / Video Preview -->
       <div
         ref="previewEl"
         class="group relative aspect-[4/3] w-full shrink-0 overflow-hidden rounded-xl bg-neutral-100"
       >
-        <img :src="photo.src" :alt="photo.filename" class="h-full w-full object-cover" />
+        <video
+          v-if="photo.mediaType === 'video'"
+          :src="`${photo.src}#t=0.5`"
+          preload="metadata"
+          muted
+          playsinline
+          class="h-full w-full object-cover"
+        />
+        <img v-else :src="photo.src" :alt="photo.filename" class="h-full w-full object-cover" />
         <button
           type="button"
           aria-label="Open photo viewer"
@@ -106,21 +113,38 @@ function handleAlbumChange(event: Event): void {
         </div>
       </div>
 
-      <!-- Album Assignment -->
-      <div class="flex flex-col gap-1.5 rounded-xl border border-neutral-900/6 bg-white/85 p-2.5">
-        <label class="text-[11px] font-medium text-neutral-600">
-          {{ store.selectedIds.length > 1 ? 'Assign album to selection' : 'Album' }}
-        </label>
-        <select
-          :value="photo.albumId"
-          aria-label="Assign album"
-          class="h-8 w-full rounded-lg border border-neutral-900/10 bg-white px-2 text-[12px] font-medium text-neutral-900 focus:border-neutral-900/25 focus:outline-none"
-          @change="handleAlbumChange"
-        >
-          <option v-for="album in store.albums" :key="album.id" :value="album.id">
+      <!-- Album Memberships + Add to Album -->
+      <div class="flex flex-col gap-2 rounded-xl border border-neutral-900/6 bg-white/85 p-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-medium text-neutral-600">Albums</span>
+          <button
+            v-if="!photo.isTrashed"
+            type="button"
+            class="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-800 hover:underline"
+            @click="store.openAddToAlbumSheet()"
+          >
+            <FolderPlus class="size-3" />
+            <span>Add</span>
+          </button>
+        </div>
+
+        <div v-if="photoAlbums.length > 0" class="flex flex-wrap gap-1">
+          <button
+            v-for="album in photoAlbums"
+            :key="album.id"
+            type="button"
+            class="rounded-full border border-neutral-900/8 bg-neutral-100/80 px-2 py-0.5 text-[11px] font-medium text-neutral-800 transition-colors hover:bg-neutral-200/70"
+            @click="
+              () => {
+                store.setActiveSection('albums')
+                store.selectAlbum(album.id)
+              }
+            "
+          >
             {{ album.name }}
-          </option>
-        </select>
+          </button>
+        </div>
+        <div v-else class="text-[11px] text-neutral-400">Not in any album</div>
       </div>
 
       <!-- Trash / Restore Action -->
@@ -128,7 +152,7 @@ function handleAlbumChange(event: Event): void {
         v-if="!photo.isTrashed"
         type="button"
         class="mt-auto flex items-center justify-center gap-1.5 rounded-xl border border-neutral-900/8 bg-white/60 py-1.5 text-[11.5px] font-medium text-neutral-600 transition-colors hover:bg-red-50 hover:text-red-600"
-        @click="store.moveToTrash(photo.id)"
+        @click="store.openTrashConfirm()"
       >
         <Trash2 class="size-3.5" />
         <span>Move to Trash</span>
@@ -137,7 +161,7 @@ function handleAlbumChange(event: Event): void {
         v-else
         type="button"
         class="mt-auto flex items-center justify-center gap-1.5 rounded-xl border border-neutral-900/10 bg-white/80 py-1.5 text-[11.5px] font-medium text-neutral-800 transition-colors hover:bg-white"
-        @click="store.restoreFromTrash(photo.id)"
+        @click="store.restorePhotos(store.selectedIds)"
       >
         <RotateCcw class="size-3.5" />
         <span>Restore</span>
@@ -146,9 +170,9 @@ function handleAlbumChange(event: Event): void {
 
     <div
       v-else
-      class="flex flex-1 items-center justify-center text-center text-[12px] text-neutral-400"
+      class="flex flex-1 items-center justify-center text-center text-[12px] text-neutral-500"
     >
-      No photo selected
+      Select a photo to inspect
     </div>
   </aside>
 </template>

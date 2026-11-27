@@ -1,8 +1,23 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import AddPhotosToAlbumModal from '@/components/modals/AddPhotosToAlbumModal.vue'
+import AddToAlbumBottomSheet from '@/components/modals/AddToAlbumBottomSheet.vue'
+import ConfirmDeleteAlbumModal from '@/components/modals/ConfirmDeleteAlbumModal.vue'
+import ConfirmTrashModal from '@/components/modals/ConfirmTrashModal.vue'
+import CreateAlbumModal from '@/components/modals/CreateAlbumModal.vue'
+import FlyToTrashOverlay from '@/components/modals/FlyToTrashOverlay.vue'
 import ImportPlaceholderModal from '@/components/modals/ImportPlaceholderModal.vue'
 import MemoryViewerModal from '@/components/modals/MemoryViewerModal.vue'
+import RenameAlbumModal from '@/components/modals/RenameAlbumModal.vue'
 import LibraryPage from '@/pages/LibraryPage.vue'
+import { useMemoriesStore } from '@/stores/memories'
+
+const store = useMemoriesStore()
+
+onMounted(() => {
+  store.initializeLibrary()
+})
 </script>
 
 <template>
@@ -10,6 +25,13 @@ import LibraryPage from '@/pages/LibraryPage.vue'
     <LibraryPage />
   </AppLayout>
 
+  <AddPhotosToAlbumModal />
+  <AddToAlbumBottomSheet />
+  <ConfirmDeleteAlbumModal />
+  <ConfirmTrashModal />
+  <CreateAlbumModal />
+  <FlyToTrashOverlay />
   <ImportPlaceholderModal />
   <MemoryViewerModal />
+  <RenameAlbumModal />
 </template>

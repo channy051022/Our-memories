@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { AlertCircle, CheckCircle2, Upload, X } from 'lucide-vue-next'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import DetailsPanel from '@/components/layout/DetailsPanel.vue'
@@ -8,13 +9,54 @@ import { useMemoriesStore } from '@/stores/memories'
 
 const store = useMemoriesStore()
 const isMaximized = ref(false)
+const isDragOver = ref(false)
+let dragCounter = 0
 let cleanupListener: (() => void) | undefined
+
+function onDragEnter(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  dragCounter += 1
+  isDragOver.value = true
+}
+
+function onDragOver(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+}
+
+function onDragLeave(): void {
+  dragCounter = Math.max(0, dragCounter - 1)
+  if (dragCounter === 0) {
+    isDragOver.value = false
+  }
+}
+
+async function onDrop(event: DragEvent): Promise<void> {
+  dragCounter = 0
+  isDragOver.value = false
+  const files = event.dataTransfer?.files
+  if (!files || files.length === 0) return
+  event.preventDefault()
+  await store.importDroppedFiles(files)
+}
 
 function onKeyDown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement | null
   const isTyping =
     target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
-  if (isTyping || store.isMemoryViewerOpen || store.isImportModalOpen) return
+  if (
+    isTyping ||
+    store.isMemoryViewerOpen ||
+    store.isImportModalOpen ||
+    store.isCreateAlbumModalOpen ||
+    store.isAddToAlbumSheetOpen ||
+    store.isConfirmTrashOpen ||
+    store.isRenameAlbumModalOpen ||
+    store.isDeleteAlbumModalOpen ||
+    store.isAddPhotosToAlbumModalOpen
+  ) {
+    return
+  }
 
   if (event.key === 'ArrowRight') {
     event.preventDefault()
@@ -31,11 +73,11 @@ function onKeyDown(event: KeyboardEvent): void {
   } else if (event.key === 'Enter' && store.selectedPhoto) {
     event.preventDefault()
     store.openViewer(store.selectedPhoto.id)
-  } else if (event.key.toLowerCase() === 'f' && store.selectedPhoto) {
+  } else if (event.key.toLowerCase() === 'f' && store.selectedIds.length > 0) {
     event.preventDefault()
-    store.toggleFavoriteSelected()
-  } else if (event.key === 'Escape' && store.selectedIds.length > 1) {
-    store.clearMultiSelection()
+    store.bulkToggleFavorites()
+  } else if (event.key === 'Escape' && store.selectedIds.length > 0) {
+    store.clearSelection()
   }
 }
 
@@ -64,9 +106,22 @@ onBeforeUnmount(() => {
     <div
       class="glass-shell-frame relative flex h-full w-full flex-col overflow-hidden"
       :class="isMaximized ? 'rounded-none border-0' : 'rounded-[22px]'"
+      @dragenter="onDragEnter"
+      @dragover="onDragOver"
+      @dragleave="onDragLeave"
+      @drop="onDrop"
     >
       <!-- Full-window non-blocking milky frosted glass base layer -->
       <div class="glass-base-layer pointer-events-none absolute inset-0 z-0" aria-hidden="true" />
+
+      <!-- Drag & Drop Import Overlay -->
+      <div
+        v-if="isDragOver"
+        class="glass-dialog pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-neutral-900/25"
+      >
+        <Upload class="size-7 text-neutral-800" />
+        <p class="text-[13.5px] font-semibold text-neutral-900">Drop images or videos to import</p>
+      </div>
 
       <!-- Draggable Custom Glass Title Bar -->
       <WindowTitleBar class="relative z-10" />
@@ -77,11 +132,40 @@ onBeforeUnmount(() => {
         <AppSidebar />
 
         <!-- Center Photo Library -->
-        <main class="glass-canvas flex min-w-0 flex-1 flex-col p-4 xl:p-5">
+        <main class="glass-canvas relative flex min-w-0 flex-1 flex-col p-4 xl:p-5">
           <AppHeader />
           <div class="minimal-scroll min-h-0 flex-1 overflow-y-auto pr-1">
             <slot />
           </div>
+
+          <!-- Floating Success / Error Toast -->
+          <Transition
+            enter-active-class="transition duration-200 ease-out"
+            enter-from-class="opacity-0 translate-y-2"
+            enter-to-class="opacity-100 translate-y-0"
+            leave-active-class="transition duration-150 ease-in"
+            leave-from-class="opacity-100 translate-y-0"
+            leave-to-class="opacity-0 translate-y-2"
+          >
+            <div
+              v-if="store.toast"
+              role="status"
+              class="glass-dialog absolute right-5 bottom-5 z-30 flex items-center gap-2 rounded-full px-3.5 py-2 text-[12px] font-medium shadow-lg"
+              :class="store.toast.type === 'error' ? 'text-red-600' : 'text-neutral-900'"
+            >
+              <AlertCircle v-if="store.toast.type === 'error'" class="size-3.5 shrink-0" />
+              <CheckCircle2 v-else class="size-3.5 shrink-0 text-emerald-600" />
+              <span>{{ store.toast.text }}</span>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                class="ml-1 text-neutral-400 hover:text-neutral-800"
+                @click="store.toast = null"
+              >
+                <X class="size-3" />
+              </button>
+            </div>
+          </Transition>
         </main>
 
         <!-- Right Collapsible Details Inspector -->
