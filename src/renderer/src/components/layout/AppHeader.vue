@@ -6,6 +6,7 @@ import {
   CalendarDays,
   EyeOff,
   FolderPlus,
+  Heart,
   KeyRound,
   LayoutGrid,
   List,
@@ -161,6 +162,31 @@ function handleAlbumsTitleDblClick(): void {
             <Plus class="size-3.5" />
           </button>
         </div>
+
+        <button
+          v-if="store.activeSection === 'hidden'"
+          type="button"
+          class="flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors"
+          :class="
+            store.hiddenFavoritesOnly
+              ? 'bg-neutral-900 text-white shadow-xs hover:bg-neutral-800'
+              : 'glass-pill text-neutral-700 hover:bg-white'
+          "
+          @click="store.toggleHiddenFavoritesFilter()"
+        >
+          <Heart
+            class="size-3.5"
+            :class="store.hiddenFavoritesOnly ? 'text-rose-400' : 'text-rose-500'"
+            :fill="store.hiddenFavoritesOnly ? 'currentColor' : 'none'"
+          />
+          <span>Favorites</span>
+          <span
+            class="tabular-nums text-[11px]"
+            :class="store.hiddenFavoritesOnly ? 'text-white/75' : 'text-neutral-500'"
+          >
+            {{ store.hiddenFavoritesCount }}
+          </span>
+        </button>
 
         <button
           v-if="store.activeSection !== 'videos'"

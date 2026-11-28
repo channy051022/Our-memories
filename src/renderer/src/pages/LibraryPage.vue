@@ -50,13 +50,15 @@ const hasActiveFilters = computed(
   () =>
     Boolean(store.searchQuery.trim()) ||
     store.mediaFilter !== 'all' ||
-    Boolean(store.selectedAlbumId)
+    Boolean(store.selectedAlbumId) ||
+    (store.activeSection === 'hidden' && store.hiddenFavoritesOnly)
 )
 
 function clearFilters(): void {
   store.searchQuery = ''
   store.selectedAlbumId = null
   store.mediaFilter = 'all'
+  store.hiddenFavoritesOnly = false
 }
 
 function openAlbumMenu(payload: { albumId: string; x: number; y: number }): void {

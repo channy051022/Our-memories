@@ -59,6 +59,7 @@ export const useMemoriesStore = defineStore('memories', () => {
   const isPasscodeModalOpen = ref<boolean>(false)
   const passcodeModalMode = ref<'unlock' | 'setup' | 'change'>('unlock')
   const isAddHiddenModalOpen = ref<boolean>(false)
+  const hiddenFavoritesOnly = ref<boolean>(false)
   const flyToTrashJob = ref<FlyToTrashJob | null>(null)
   const flyingPhotoIds = ref<string[]>([])
 
@@ -270,6 +271,10 @@ export const useMemoriesStore = defineStore('memories', () => {
       : []
   )
 
+  const hiddenFavoritesCount = computed(
+    () => hiddenMemories.value.filter((item) => item.isFavorite).length
+  )
+
   const libraryCount = computed(
     () => activeMemories.value.filter((item) => !item.isDuplicate).length
   )
@@ -346,7 +351,9 @@ export const useMemoriesStore = defineStore('memories', () => {
         list = memories.value.filter((item) => item.isTrashed && !item.isHidden)
         break
       case 'hidden':
-        list = hiddenMemories.value
+        list = hiddenFavoritesOnly.value
+          ? hiddenMemories.value.filter((item) => item.isFavorite)
+          : hiddenMemories.value
         break
       case 'albums':
         list = selectedAlbumId.value
@@ -1048,6 +1055,7 @@ export const useMemoriesStore = defineStore('memories', () => {
     isVaultUnlocked.value = false
     isAlbumsLockVisible.value = false
     isAddHiddenModalOpen.value = false
+    hiddenFavoritesOnly.value = false
     if (isMemoryViewerOpen.value && selectedPhoto.value?.isHidden) {
       isMemoryViewerOpen.value = false
     }
@@ -1173,6 +1181,11 @@ export const useMemoriesStore = defineStore('memories', () => {
     isAddHiddenModalOpen.value = false
   }
 
+  function toggleHiddenFavoritesFilter(): void {
+    hiddenFavoritesOnly.value = !hiddenFavoritesOnly.value
+    clearSelection()
+  }
+
   return {
     memories,
     albums,
@@ -1205,11 +1218,13 @@ export const useMemoriesStore = defineStore('memories', () => {
     isPasscodeModalOpen,
     passcodeModalMode,
     isAddHiddenModalOpen,
+    hiddenFavoritesOnly,
     flyToTrashJob,
     flyingPhotoIds,
     toast,
     activeMemories,
     hiddenMemories,
+    hiddenFavoritesCount,
     libraryCount,
     videosCount,
     favoritesCount,
@@ -1281,6 +1296,7 @@ export const useMemoriesStore = defineStore('memories', () => {
     unhidePhotos,
     importIntoHidden,
     openAddHiddenModal,
-    closeAddHiddenModal
+    closeAddHiddenModal,
+    toggleHiddenFavoritesFilter
   }
 })

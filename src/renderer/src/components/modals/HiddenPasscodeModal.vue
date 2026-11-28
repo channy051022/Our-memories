@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck, X } from 'lucide-vue-next'
+import { AlertCircle, Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck, X } from 'lucide-vue-next'
 import { useMemoriesStore } from '@/stores/memories'
 
 const store = useMemoriesStore()
@@ -10,6 +10,7 @@ const passcode = ref('')
 const confirmPasscode = ref('')
 const showPasscode = ref(false)
 const errorMessage = ref<string | null>(null)
+const isShaking = ref(false)
 const currentInputEl = ref<HTMLInputElement | null>(null)
 const passcodeInputEl = ref<HTMLInputElement | null>(null)
 
@@ -47,11 +48,21 @@ watch(
   }
 )
 
-watch([currentPasscode, passcode, confirmPasscode], () => {
+function clearError(): void {
   if (errorMessage.value) {
     errorMessage.value = null
   }
-})
+}
+
+function triggerShake(): void {
+  isShaking.value = false
+  window.requestAnimationFrame(() => {
+    isShaking.value = true
+    window.setTimeout(() => {
+      isShaking.value = false
+    }, 360)
+  })
+}
 
 async function handleSubmit(): Promise<void> {
   if (store.isMutating) return
@@ -59,17 +70,20 @@ async function handleSubmit(): Promise<void> {
   const trimmedPass = passcode.value.trim()
   if (trimmedPass.length < 4) {
     errorMessage.value = 'Passcode must be at least 4 characters.'
+    triggerShake()
     return
   }
 
   if (isSetup.value) {
     if (trimmedPass !== confirmPasscode.value.trim()) {
       errorMessage.value = 'Passcodes do not match.'
+      triggerShake()
       return
     }
     const res = await store.submitVaultPasscode(trimmedPass)
     if (!res.ok) {
       errorMessage.value = res.error ?? 'Failed to set passcode.'
+      triggerShake()
     }
     return
   }
@@ -77,23 +91,27 @@ async function handleSubmit(): Promise<void> {
   if (isChange.value) {
     if (!currentPasscode.value.trim()) {
       errorMessage.value = 'Enter your current passcode.'
+      triggerShake()
       return
     }
     if (trimmedPass !== confirmPasscode.value.trim()) {
       errorMessage.value = 'New passcodes do not match.'
+      triggerShake()
       return
     }
     const res = await store.changeVaultPasscode(currentPasscode.value.trim(), trimmedPass)
     if (!res.ok) {
-      errorMessage.value = res.error ?? 'Failed to update passcode.'
+      errorMessage.value = res.error ?? 'Current passcode is incorrect.'
+      triggerShake()
     }
     return
   }
 
   const res = await store.submitVaultPasscode(trimmedPass)
   if (!res.ok) {
-    errorMessage.value = res.error ?? 'Incorrect passcode.'
     passcode.value = ''
+    errorMessage.value = res.error ?? 'Incorrect passcode. Please try again.'
+    triggerShake()
     await nextTick()
     passcodeInputEl.value?.focus()
   }
@@ -126,7 +144,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
       aria-labelledby="hidden-passcode-title"
       @click.self="!store.isMutating && store.closePasscodeModal()"
     >
-      <form class="glass-dialog w-full max-w-sm rounded-2xl p-4" @submit.prevent="handleSubmit">
+      <form
+        class="glass-dialog w-full max-w-sm rounded-2xl p-4 transition-transform"
+        :class="isShaking ? 'passcode-shake' : ''"
+        @submit.prevent="handleSubmit"
+      >
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-2.5">
             <div
@@ -169,6 +191,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
               autocomplete="off"
               placeholder="Current passcode"
               class="h-9 w-full rounded-xl border border-neutral-900/12 bg-white px-3 text-[13px] tracking-wider text-neutral-900 placeholder:tracking-normal placeholder:text-neutral-400 focus:border-neutral-900/30 focus:outline-none"
+              @input="clearError"
             />
           </div>
 
@@ -189,6 +212,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                     ? 'border-red-400 focus:border-red-500'
                     : 'border-neutral-900/12 focus:border-neutral-900/30'
                 "
+                @input="clearError"
               />
               <button
                 type="button"
@@ -213,12 +237,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
               autocomplete="off"
               placeholder="Re-enter passcode"
               class="h-9 w-full rounded-xl border border-neutral-900/12 bg-white px-3 text-[13px] tracking-wider text-neutral-900 placeholder:tracking-normal placeholder:text-neutral-400 focus:border-neutral-900/30 focus:outline-none"
+              @input="clearError"
             />
           </div>
 
-          <p v-if="errorMessage" class="text-[11.5px] font-medium text-red-600">
-            {{ errorMessage }}
-          </p>
+          <div
+            v-if="errorMessage"
+            role="alert"
+            class="flex items-center gap-1.5 rounded-xl border border-red-200/80 bg-red-50/90 px-2.5 py-1.5 text-[11.5px] font-medium text-red-600"
+          >
+            <AlertCircle class="size-3.5 shrink-0" />
+            <span>{{ errorMessage }}</span>
+          </div>
         </div>
 
         <div class="mt-4 flex justify-end gap-2">
@@ -243,3 +273,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
     </div>
   </Transition>
 </template>
+
+<style scoped>
+@keyframes passcodeShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.passcode-shake {
+  animation: passcodeShake 320ms ease-in-out;
+}
+</style>
