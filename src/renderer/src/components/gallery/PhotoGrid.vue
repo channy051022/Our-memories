@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Film, Heart, ImageOff, Upload } from 'lucide-vue-next'
+import { EyeOff, Film, Heart, ImageOff, Upload } from 'lucide-vue-next'
 import PhotoCard from '@/components/gallery/PhotoCard.vue'
 import type { FlyRect, MemoryItem, ViewMode } from '@/types/memory'
 
@@ -9,6 +9,7 @@ interface Props {
   selectedIds: string[]
   flyingIds?: string[]
   isTrash?: boolean
+  isHidden?: boolean
   viewMode?: ViewMode
   columns?: number
   groupByDate?: boolean
@@ -18,6 +19,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   flyingIds: () => [],
   isTrash: false,
+  isHidden: false,
   viewMode: 'grid',
   columns: 4,
   groupByDate: false,
@@ -30,8 +32,10 @@ const emit = defineEmits<{
   toggleFavorite: [id: string]
   swipeTrash: [payload: { id: string; rect: FlyRect }]
   swipeRestore: [id: string]
+  contextmenu: [payload: { id: string; x: number; y: number }]
   clearFilters: []
   requestImport: []
+  requestAddHidden: []
 }>()
 
 interface DateGroup {
@@ -91,12 +95,14 @@ const groupedMemories = computed<DateGroup[]>(() => {
           :memory="item"
           :selected="selectedIds.includes(item.id)"
           :is-trash="props.isTrash"
+          :is-hidden="props.isHidden"
           :is-flying-out="props.flyingIds.includes(item.id)"
           @select="emit('select', $event)"
           @open="emit('open', $event)"
           @toggle-favorite="emit('toggleFavorite', $event)"
           @swipe-trash="emit('swipeTrash', $event)"
           @swipe-restore="emit('swipeRestore', $event)"
+          @contextmenu="emit('contextmenu', $event)"
         />
       </div>
 
@@ -120,6 +126,9 @@ const groupedMemories = computed<DateGroup[]>(() => {
             })
           "
           @dblclick="emit('open', item.id)"
+          @contextmenu.prevent="
+            emit('contextmenu', { id: item.id, x: $event.clientX, y: $event.clientY })
+          "
           @keydown.enter.prevent="emit('open', item.id)"
         >
           <div class="flex min-w-0 items-center gap-3">
@@ -180,9 +189,16 @@ const groupedMemories = computed<DateGroup[]>(() => {
 
   <!-- Clean Empty State -->
   <div v-else class="flex h-72 flex-col items-center justify-center gap-2.5 text-center">
-    <ImageOff class="size-7 text-neutral-300" />
+    <EyeOff v-if="isHidden" class="size-7 text-neutral-300" />
+    <ImageOff v-else class="size-7 text-neutral-300" />
     <p class="text-[13px] font-medium text-neutral-600">
-      {{ hasFilters ? 'No matching items' : 'No images or videos yet' }}
+      {{
+        hasFilters
+          ? 'No matching items'
+          : isHidden
+            ? 'No hidden photos or videos yet'
+            : 'No images or videos yet'
+      }}
     </p>
     <button
       v-if="hasFilters"
@@ -191,6 +207,15 @@ const groupedMemories = computed<DateGroup[]>(() => {
       @click="emit('clearFilters')"
     >
       Clear filters
+    </button>
+    <button
+      v-else-if="isHidden"
+      type="button"
+      class="inline-flex items-center gap-1.5 rounded-full bg-neutral-900 px-4 py-1.5 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
+      @click="emit('requestAddHidden')"
+    >
+      <EyeOff class="size-3.5" />
+      <span>Hide Photos or Import</span>
     </button>
     <button
       v-else-if="!isTrash"

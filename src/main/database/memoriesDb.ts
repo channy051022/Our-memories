@@ -1,3 +1,4 @@
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -22,6 +23,7 @@ export interface DbPhotoDTO {
   isRecentlyAdded: boolean
   isDuplicate: boolean
   isTrashed: boolean
+  isHidden: boolean
   locationName?: string
   filePath: string
   camera?: string
@@ -66,6 +68,11 @@ export interface ImportMediaResultDTO {
   snapshot: LibrarySnapshotDTO
 }
 
+export interface VaultStatusDTO {
+  hasPasscode: boolean
+  isUnlocked: boolean
+}
+
 export interface CreateAlbumInput {
   name: string
   coverPhotoId?: string | null
@@ -89,6 +96,7 @@ const LEGACY_SAMPLE_ALBUM_IDS = ['album-coastal', 'album-mornings', 'album-amalf
 
 export class MemoriesDatabase {
   private readonly db: DatabaseSync
+  private vaultUnlocked = false
 
   constructor(dbPath: string) {
     if (dbPath !== ':memory:') {
@@ -144,6 +152,7 @@ export class MemoriesDatabase {
         is_recently_added INTEGER NOT NULL DEFAULT 0,
         is_duplicate INTEGER NOT NULL DEFAULT 0,
         is_trashed INTEGER NOT NULL DEFAULT 0,
+        is_hidden INTEGER NOT NULL DEFAULT 0,
         trashed_at TEXT,
         location_name TEXT,
         file_path TEXT NOT NULL,
@@ -170,10 +179,22 @@ export class MemoriesDatabase {
         UNIQUE (photo_id, album_id)
       );
 
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_photo_albums_album_id ON photo_albums(album_id);
       CREATE INDEX IF NOT EXISTS idx_photos_trashed ON photos(is_trashed);
       CREATE INDEX IF NOT EXISTS idx_photos_file_path ON photos(file_path);
     `)
+
+    const photoCols = this.db.prepare('PRAGMA table_info(photos)').all() as Array<{ name: string }>
+    if (!photoCols.some((col) => col.name === 'is_hidden')) {
+      this.db.exec('ALTER TABLE photos ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;')
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_photos_hidden ON photos(is_hidden);')
 
     const albumCols = this.db.prepare('PRAGMA table_info(albums)').all() as Array<{ name: string }>
     if (!albumCols.some((col) => col.name === 'is_pinned')) {
@@ -219,15 +240,30 @@ export class MemoriesDatabase {
     return row?.file_path ?? null
   }
 
+  getPhotoAccessInfo(photoId: string): { filePath: string; isHidden: boolean } | null {
+    const row = this.db
+      .prepare('SELECT file_path, is_hidden FROM photos WHERE id = ?')
+      .get(photoId) as { file_path: string; is_hidden: number } | undefined
+    if (!row) return null
+    return {
+      filePath: row.file_path,
+      isHidden: Number(row.is_hidden ?? 0) === 1
+    }
+  }
+
   importMediaFiles(
     items: ImportedMediaInput[],
-    targetAlbumId?: string
+    targetAlbumId?: string,
+    options?: { isHidden?: boolean; includeHiddenInSnapshot?: boolean }
   ): Omit<ImportMediaResultDTO, 'canceled'> {
+    const hideOnImport = Boolean(options?.isHidden)
+    const includeHidden = options?.includeHiddenInSnapshot ?? this.vaultUnlocked
+
     if (items.length === 0) {
       return {
         importedCount: 0,
         skippedCount: 0,
-        snapshot: this.getSnapshot()
+        snapshot: this.getSnapshot(includeHidden)
       }
     }
 
@@ -247,9 +283,9 @@ export class MemoriesDatabase {
           id, filename, title, caption, asset_key, media_type, file_type,
           captured_at, captured_date_label, captured_time_label, dimensions,
           file_size_bytes, file_size_label, is_favorite, is_featured_of_day,
-          is_recently_added, is_duplicate, is_trashed, trashed_at,
+          is_recently_added, is_duplicate, is_trashed, is_hidden, trashed_at,
           location_name, file_path, camera, duration_label, created_at, updated_at
-        ) VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?, 0, NULL, NULL, ?, NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?, 0, ?, NULL, NULL, ?, NULL, NULL, ?, ?)
       `)
       const insertAlbumLink = this.db.prepare(
         'INSERT OR IGNORE INTO photo_albums (photo_id, album_id, created_at) VALUES (?, ?, ?)'
@@ -261,6 +297,13 @@ export class MemoriesDatabase {
         const existing = checkExistingPath.get(item.filePath) as { id: string } | undefined
         if (existing) {
           skippedCount += 1
+          if (hideOnImport) {
+            this.db
+              .prepare(
+                'UPDATE photos SET is_hidden = 1, is_trashed = 0, trashed_at = NULL, updated_at = ? WHERE id = ?'
+              )
+              .run(now, existing.id)
+          }
           if (targetAlbumId) {
             linkedIds.push(existing.id)
           }
@@ -283,6 +326,7 @@ export class MemoriesDatabase {
           item.fileSizeBytes,
           item.fileSizeLabel,
           possibleDup ? 1 : 0,
+          hideOnImport ? 1 : 0,
           item.filePath,
           now,
           now
@@ -316,14 +360,34 @@ export class MemoriesDatabase {
     return {
       importedCount,
       skippedCount,
-      snapshot: this.getSnapshot()
+      snapshot: this.getSnapshot(includeHidden)
     }
   }
 
-  getSnapshot(): LibrarySnapshotDTO {
-    const links = this.db
-      .prepare('SELECT photo_id, album_id, created_at FROM photo_albums ORDER BY created_at ASC')
-      .all() as Array<{ photo_id: string; album_id: string; created_at: string }>
+  setVaultUnlocked(unlocked: boolean): void {
+    this.vaultUnlocked = unlocked
+  }
+
+  getSnapshot(includeHidden = this.vaultUnlocked): LibrarySnapshotDTO {
+    const links = (
+      includeHidden
+        ? this.db
+            .prepare(
+              'SELECT photo_id, album_id, created_at FROM photo_albums ORDER BY created_at ASC'
+            )
+            .all()
+        : this.db
+            .prepare(
+              `
+              SELECT pa.photo_id, pa.album_id, pa.created_at
+              FROM photo_albums pa
+              INNER JOIN photos p ON p.id = pa.photo_id
+              WHERE p.is_hidden = 0
+              ORDER BY pa.created_at ASC
+            `
+            )
+            .all()
+    ) as Array<{ photo_id: string; album_id: string; created_at: string }>
 
     const photoToAlbums = new Map<string, string[]>()
     for (const link of links) {
@@ -332,9 +396,13 @@ export class MemoriesDatabase {
       photoToAlbums.set(link.photo_id, existing)
     }
 
-    const photoRows = this.db
-      .prepare('SELECT * FROM photos ORDER BY captured_at DESC')
-      .all() as Array<Record<string, unknown>>
+    const photoRows = (
+      includeHidden
+        ? this.db.prepare('SELECT * FROM photos ORDER BY captured_at DESC').all()
+        : this.db
+            .prepare('SELECT * FROM photos WHERE is_hidden = 0 ORDER BY captured_at DESC')
+            .all()
+    ) as Array<Record<string, unknown>>
 
     const photos: DbPhotoDTO[] = photoRows.map((row) => ({
       id: String(row.id),
@@ -355,6 +423,7 @@ export class MemoriesDatabase {
       isRecentlyAdded: Number(row.is_recently_added) === 1,
       isDuplicate: Number(row.is_duplicate) === 1,
       isTrashed: Number(row.is_trashed) === 1,
+      isHidden: Number(row.is_hidden ?? 0) === 1,
       locationName: row.location_name ? String(row.location_name) : undefined,
       filePath: String(row.file_path),
       camera: row.camera ? String(row.camera) : undefined,
@@ -372,7 +441,7 @@ export class MemoriesDatabase {
           a.is_pinned,
           a.created_at,
           a.updated_at,
-          COUNT(CASE WHEN p.id IS NOT NULL AND p.is_trashed = 0 AND p.is_duplicate = 0 THEN 1 END) AS photo_count
+          COUNT(CASE WHEN p.id IS NOT NULL AND p.is_trashed = 0 AND p.is_duplicate = 0 AND p.is_hidden = 0 THEN 1 END) AS photo_count
         FROM albums a
         LEFT JOIN photo_albums pa ON pa.album_id = a.id
         LEFT JOIN photos p ON p.id = pa.photo_id
@@ -539,7 +608,7 @@ export class MemoriesDatabase {
     const now = new Date().toISOString()
     this.runInTransaction(() => {
       const stmt = this.db.prepare(
-        'UPDATE photos SET is_trashed = 1, trashed_at = ?, updated_at = ? WHERE id = ?'
+        'UPDATE photos SET is_trashed = 1, is_hidden = 0, trashed_at = ?, updated_at = ? WHERE id = ?'
       )
       for (const id of uniqueIds) {
         stmt.run(now, now, id)
@@ -635,5 +704,100 @@ export class MemoriesDatabase {
     })
 
     return this.getSnapshot()
+  }
+
+  private hashPasscode(passcode: string): string {
+    const salt = randomBytes(16).toString('hex')
+    const derived = scryptSync(passcode, salt, 64).toString('hex')
+    return `${salt}:${derived}`
+  }
+
+  private verifyPasscodeHash(passcode: string, stored: string): boolean {
+    const [salt, hashHex] = stored.split(':')
+    if (!salt || !hashHex) return false
+    const expected = Buffer.from(hashHex, 'hex')
+    const actual = scryptSync(passcode, salt, 64)
+    if (expected.length !== actual.length) return false
+    return timingSafeEqual(expected, actual)
+  }
+
+  hasVaultPasscode(): boolean {
+    const row = this.db
+      .prepare("SELECT value FROM app_settings WHERE key = 'hidden_vault_passcode'")
+      .get() as { value: string } | undefined
+    return Boolean(row?.value)
+  }
+
+  setupVaultPasscode(passcode: string): LibrarySnapshotDTO {
+    const normalized = passcode.trim()
+    if (normalized.length < 4) {
+      throw new Error('Passcode must be at least 4 characters.')
+    }
+    if (this.hasVaultPasscode()) {
+      throw new Error('Passcode is already set.')
+    }
+    const now = new Date().toISOString()
+    const hashed = this.hashPasscode(normalized)
+    this.db
+      .prepare(
+        `
+        INSERT INTO app_settings (key, value, updated_at)
+        VALUES ('hidden_vault_passcode', ?, ?)
+      `
+      )
+      .run(hashed, now)
+    this.vaultUnlocked = true
+    return this.getSnapshot(true)
+  }
+
+  verifyVaultPasscode(passcode: string): boolean {
+    const row = this.db
+      .prepare("SELECT value FROM app_settings WHERE key = 'hidden_vault_passcode'")
+      .get() as { value: string } | undefined
+    if (!row?.value) return false
+    return this.verifyPasscodeHash(passcode.trim(), row.value)
+  }
+
+  changeVaultPasscode(currentPasscode: string, newPasscode: string): void {
+    if (!this.verifyVaultPasscode(currentPasscode)) {
+      throw new Error('Current passcode is incorrect.')
+    }
+    const normalized = newPasscode.trim()
+    if (normalized.length < 4) {
+      throw new Error('New passcode must be at least 4 characters.')
+    }
+    const now = new Date().toISOString()
+    const hashed = this.hashPasscode(normalized)
+    this.db
+      .prepare(
+        "UPDATE app_settings SET value = ?, updated_at = ? WHERE key = 'hidden_vault_passcode'"
+      )
+      .run(hashed, now)
+  }
+
+  setPhotosHidden(
+    photoIds: string[],
+    isHidden: boolean,
+    includeHiddenInSnapshot = this.vaultUnlocked
+  ): LibrarySnapshotDTO {
+    const uniqueIds = Array.from(new Set(photoIds.filter((id) => typeof id === 'string' && id)))
+    if (uniqueIds.length === 0) {
+      throw new Error('Select at least one photo or video.')
+    }
+
+    const now = new Date().toISOString()
+    this.runInTransaction(() => {
+      const stmt = isHidden
+        ? this.db.prepare(
+            'UPDATE photos SET is_hidden = 1, is_trashed = 0, trashed_at = NULL, updated_at = ? WHERE id = ?'
+          )
+        : this.db.prepare('UPDATE photos SET is_hidden = 0, updated_at = ? WHERE id = ?')
+
+      for (const id of uniqueIds) {
+        stmt.run(now, id)
+      }
+    })
+
+    return this.getSnapshot(includeHiddenInSnapshot)
   }
 }

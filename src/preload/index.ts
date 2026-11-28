@@ -5,7 +5,8 @@ import type {
   CreateAlbumInput,
   DbAlbumDTO,
   ImportMediaResultDTO,
-  LibrarySnapshotDTO
+  LibrarySnapshotDTO,
+  VaultStatusDTO
 } from './memories'
 
 type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string }
@@ -60,7 +61,24 @@ const memories = {
   moveToTrash: (photoIds: string[]): Promise<IpcResult<LibrarySnapshotDTO>> =>
     ipcRenderer.invoke('memories:move-to-trash', { photoIds: [...photoIds] }),
   restoreFromTrash: (photoIds: string[]): Promise<IpcResult<LibrarySnapshotDTO>> =>
-    ipcRenderer.invoke('memories:restore-from-trash', { photoIds: [...photoIds] })
+    ipcRenderer.invoke('memories:restore-from-trash', { photoIds: [...photoIds] }),
+  getVaultStatus: (): Promise<IpcResult<VaultStatusDTO>> =>
+    ipcRenderer.invoke('memories:get-vault-status'),
+  setupVaultPasscode: (passcode: string): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:setup-vault-passcode', { passcode }),
+  unlockVault: (passcode: string): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:unlock-vault', { passcode }),
+  lockVault: (): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:lock-vault'),
+  changeVaultPasscode: (
+    currentPasscode: string,
+    newPasscode: string
+  ): Promise<IpcResult<{ updated: boolean }>> =>
+    ipcRenderer.invoke('memories:change-vault-passcode', { currentPasscode, newPasscode }),
+  setHidden: (photoIds: string[], isHidden: boolean): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:set-hidden', { photoIds: [...photoIds], isHidden }),
+  pickAndImportHidden: (): Promise<IpcResult<ImportMediaResultDTO>> =>
+    ipcRenderer.invoke('memories:pick-and-import-hidden')
 }
 
 // Custom APIs for renderer

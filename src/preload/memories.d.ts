@@ -17,6 +17,7 @@ export interface DbPhotoDTO {
   isRecentlyAdded: boolean
   isDuplicate: boolean
   isTrashed: boolean
+  isHidden: boolean
   locationName?: string
   filePath: string
   camera?: string
@@ -59,6 +60,11 @@ export interface ImportMediaResultDTO {
   importedCount: number
   skippedCount: number
   snapshot: LibrarySnapshotDTO
+}
+
+export interface VaultStatusDTO {
+  hasPasscode: boolean
+  isUnlocked: boolean
 }
 
 export interface CreateAlbumInput {

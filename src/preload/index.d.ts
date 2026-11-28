@@ -4,7 +4,8 @@ import type {
   CreateAlbumInput,
   DbAlbumDTO,
   ImportMediaResultDTO,
-  LibrarySnapshotDTO
+  LibrarySnapshotDTO,
+  VaultStatusDTO
 } from './memories'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string }
@@ -37,6 +38,16 @@ export interface MemoriesAPI {
   addToAlbum: (photoIds: string[], albumId: string) => Promise<IpcResult<AddToAlbumResultDTO>>
   moveToTrash: (photoIds: string[]) => Promise<IpcResult<LibrarySnapshotDTO>>
   restoreFromTrash: (photoIds: string[]) => Promise<IpcResult<LibrarySnapshotDTO>>
+  getVaultStatus: () => Promise<IpcResult<VaultStatusDTO>>
+  setupVaultPasscode: (passcode: string) => Promise<IpcResult<LibrarySnapshotDTO>>
+  unlockVault: (passcode: string) => Promise<IpcResult<LibrarySnapshotDTO>>
+  lockVault: () => Promise<IpcResult<LibrarySnapshotDTO>>
+  changeVaultPasscode: (
+    currentPasscode: string,
+    newPasscode: string
+  ) => Promise<IpcResult<{ updated: boolean }>>
+  setHidden: (photoIds: string[], isHidden: boolean) => Promise<IpcResult<LibrarySnapshotDTO>>
+  pickAndImportHidden: () => Promise<IpcResult<ImportMediaResultDTO>>
 }
 
 export interface RendererAPI {

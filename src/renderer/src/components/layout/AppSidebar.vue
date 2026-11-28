@@ -113,6 +113,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalShortcut))
                 : 'text-neutral-700 hover:bg-white/75 hover:text-neutral-900'
             "
             @click="store.setActiveSection(item.id)"
+            @dblclick="item.id === 'albums' && !store.selectedAlbumId && store.revealAlbumsLock()"
           >
             <span class="flex min-w-0 items-center gap-2">
               <component
@@ -146,6 +147,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalShortcut))
                 : 'text-neutral-700 hover:bg-white/75 hover:text-neutral-900'
             "
             @click="store.setActiveSection(item.id)"
+            @dblclick="item.id === 'albums' && !store.selectedAlbumId && store.revealAlbumsLock()"
           >
             <span class="flex min-w-0 items-center gap-2">
               <component

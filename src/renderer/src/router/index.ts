@@ -12,7 +12,8 @@ export const APP_ROUTES: AppRouteMeta[] = [
   { id: 'favorites', label: 'Favorites' },
   { id: 'videos', label: 'Videos' },
   { id: 'duplicates', label: 'Duplicates' },
-  { id: 'trash', label: 'Trash' }
+  { id: 'trash', label: 'Trash' },
+  { id: 'hidden', label: 'Hidden Vault' }
 ]
 
 export function getRouteMeta(id: NavSectionId): AppRouteMeta {

@@ -53,6 +53,12 @@ export const useMemoriesStore = defineStore('memories', () => {
   const isRenameAlbumModalOpen = ref<boolean>(false)
   const isDeleteAlbumModalOpen = ref<boolean>(false)
   const isAddPhotosToAlbumModalOpen = ref<boolean>(false)
+  const hasVaultPasscode = ref<boolean>(false)
+  const isVaultUnlocked = ref<boolean>(false)
+  const isAlbumsLockVisible = ref<boolean>(false)
+  const isPasscodeModalOpen = ref<boolean>(false)
+  const passcodeModalMode = ref<'unlock' | 'setup' | 'change'>('unlock')
+  const isAddHiddenModalOpen = ref<boolean>(false)
   const flyToTrashJob = ref<FlyToTrashJob | null>(null)
   const flyingPhotoIds = ref<string[]>([])
 
@@ -104,6 +110,7 @@ export const useMemoriesStore = defineStore('memories', () => {
         isRecentlyAdded: dto.isRecentlyAdded,
         isDuplicate: dto.isDuplicate,
         isTrashed: dto.isTrashed,
+        isHidden: dto.isHidden,
         locationName: dto.locationName,
         filePath: dto.filePath,
         camera: dto.camera,
@@ -113,15 +120,13 @@ export const useMemoriesStore = defineStore('memories', () => {
 
     const nextAlbums: AlbumItem[] = snapshot.albums.map((dto: DbAlbumDTO) => {
       const albumActivePhotos = nextPhotos.filter(
-        (p) => !p.isTrashed && !p.isDuplicate && p.albumIds.includes(dto.id)
+        (p) => !p.isTrashed && !p.isHidden && !p.isDuplicate && p.albumIds.includes(dto.id)
       )
 
-      let coverSrc: string
-      if (dto.coverPhotoId && photoSrcMap.has(dto.coverPhotoId)) {
-        coverSrc = photoSrcMap.get(dto.coverPhotoId) ?? ''
-      } else {
-        coverSrc = albumActivePhotos[0]?.src ?? ''
-      }
+      const explicitCover = dto.coverPhotoId
+        ? albumActivePhotos.find((p) => p.id === dto.coverPhotoId)
+        : undefined
+      const coverSrc = explicitCover?.src ?? albumActivePhotos[0]?.src ?? ''
 
       const orderedCovers: string[] = []
       if (dto.coverPhotoId) {
@@ -162,11 +167,15 @@ export const useMemoriesStore = defineStore('memories', () => {
     try {
       const api = window.api?.memories
       if (!api) return
-      const res = await api.getSnapshot()
+      const [res, vaultRes] = await Promise.all([api.getSnapshot(), api.getVaultStatus()])
       if (res.ok) {
         applySnapshot(res.data)
       } else {
         showToast('error', res.error)
+      }
+      if (vaultRes.ok) {
+        hasVaultPasscode.value = vaultRes.data.hasPasscode
+        isVaultUnlocked.value = vaultRes.data.isUnlocked
       }
     } catch (error) {
       showToast('error', error instanceof Error ? error.message : 'Failed to load library.')
@@ -251,7 +260,15 @@ export const useMemoriesStore = defineStore('memories', () => {
     }
   }
 
-  const activeMemories = computed(() => memories.value.filter((item) => !item.isTrashed))
+  const activeMemories = computed(() =>
+    memories.value.filter((item) => !item.isTrashed && !item.isHidden)
+  )
+
+  const hiddenMemories = computed(() =>
+    isVaultUnlocked.value
+      ? memories.value.filter((item) => Boolean(item.isHidden) && !item.isTrashed)
+      : []
+  )
 
   const libraryCount = computed(
     () => activeMemories.value.filter((item) => !item.isDuplicate).length
@@ -273,7 +290,9 @@ export const useMemoriesStore = defineStore('memories', () => {
     () => activeMemories.value.filter((item) => item.isDuplicate).length
   )
 
-  const trashCount = computed(() => memories.value.filter((item) => item.isTrashed).length)
+  const trashCount = computed(
+    () => memories.value.filter((item) => item.isTrashed && !item.isHidden).length
+  )
 
   const selectedPhotos = computed<MemoryItem[]>(() =>
     memories.value.filter((item) => selectedIds.value.includes(item.id))
@@ -324,7 +343,10 @@ export const useMemoriesStore = defineStore('memories', () => {
         list = activeMemories.value.filter((item) => item.isDuplicate)
         break
       case 'trash':
-        list = memories.value.filter((item) => item.isTrashed)
+        list = memories.value.filter((item) => item.isTrashed && !item.isHidden)
+        break
+      case 'hidden':
+        list = hiddenMemories.value
         break
       case 'albums':
         list = selectedAlbumId.value
@@ -373,19 +395,25 @@ export const useMemoriesStore = defineStore('memories', () => {
   })
 
   const storageSummary = computed(() => {
-    const usedBytes = memories.value.reduce((sum, item) => sum + item.fileSizeBytes, 0)
+    const visibleItems = memories.value.filter((item) => !item.isHidden)
+    const usedBytes = visibleItems.reduce((sum, item) => sum + item.fileSizeBytes, 0)
     return {
       usedLabel: formatStorageBytes(usedBytes),
-      itemCount: memories.value.length
+      itemCount: visibleItems.length
     }
   })
 
   function setActiveSection(section: NavSectionId): void {
+    const leavingHidden = activeSection.value === 'hidden' && section !== 'hidden'
     activeSection.value = section
     if (section !== 'albums') {
       selectedAlbumId.value = null
+      isAlbumsLockVisible.value = false
     }
     clearSelection()
+    if (leavingHidden && isVaultUnlocked.value) {
+      void lockVault(false)
+    }
   }
 
   function clearSelection(): void {
@@ -407,7 +435,7 @@ export const useMemoriesStore = defineStore('memories', () => {
       }
     }
 
-    if (options?.multi) {
+    if (options?.multi || selectedIds.value.includes(id)) {
       if (selectedIds.value.includes(id)) {
         const next = selectedIds.value.filter((item) => item !== id)
         selectedIds.value = next
@@ -438,6 +466,9 @@ export const useMemoriesStore = defineStore('memories', () => {
 
   function selectAlbum(albumId: string | null): void {
     selectedAlbumId.value = albumId
+    if (albumId) {
+      isAlbumsLockVisible.value = false
+    }
     clearSelection()
   }
 
@@ -913,6 +944,235 @@ export const useMemoriesStore = defineStore('memories', () => {
     albumActionTargetId.value = null
   }
 
+  function revealAlbumsLock(): void {
+    isAlbumsLockVisible.value = true
+  }
+
+  function hideAlbumsLock(): void {
+    isAlbumsLockVisible.value = false
+  }
+
+  async function openVaultPasscodeModal(): Promise<void> {
+    if (isVaultUnlocked.value) {
+      isAlbumsLockVisible.value = false
+      selectedAlbumId.value = null
+      activeSection.value = 'hidden'
+      clearSelection()
+      return
+    }
+    try {
+      const res = await window.api.memories.getVaultStatus()
+      if (res.ok) {
+        hasVaultPasscode.value = res.data.hasPasscode
+        isVaultUnlocked.value = res.data.isUnlocked
+      }
+    } catch {
+      // fall back to cached state
+    }
+    passcodeModalMode.value = hasVaultPasscode.value ? 'unlock' : 'setup'
+    isPasscodeModalOpen.value = true
+  }
+
+  function openChangePasscodeModal(): void {
+    if (!isVaultUnlocked.value) return
+    passcodeModalMode.value = 'change'
+    isPasscodeModalOpen.value = true
+  }
+
+  function closePasscodeModal(): void {
+    isPasscodeModalOpen.value = false
+  }
+
+  async function submitVaultPasscode(passcode: string): Promise<{ ok: boolean; error?: string }> {
+    if (isMutating.value) return { ok: false, error: 'Busy' }
+    isMutating.value = true
+    try {
+      const res =
+        passcodeModalMode.value === 'setup'
+          ? await window.api.memories.setupVaultPasscode(passcode)
+          : await window.api.memories.unlockVault(passcode)
+
+      if (res.ok) {
+        hasVaultPasscode.value = true
+        isVaultUnlocked.value = true
+        isAlbumsLockVisible.value = false
+        isPasscodeModalOpen.value = false
+        applySnapshot(res.data)
+        selectedAlbumId.value = null
+        activeSection.value = 'hidden'
+        clearSelection()
+        showToast(
+          'success',
+          passcodeModalMode.value === 'setup'
+            ? 'Passcode set · Hidden Vault unlocked'
+            : 'Hidden Vault unlocked'
+        )
+        return { ok: true }
+      }
+      return { ok: false, error: res.error }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to unlock vault.'
+      }
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function changeVaultPasscode(
+    currentPasscode: string,
+    newPasscode: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (isMutating.value) return { ok: false, error: 'Busy' }
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.changeVaultPasscode(currentPasscode, newPasscode)
+      if (res.ok) {
+        isPasscodeModalOpen.value = false
+        showToast('success', 'Vault passcode updated')
+        return { ok: true }
+      }
+      return { ok: false, error: res.error }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to update passcode.'
+      }
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function lockVault(navigateToAlbums = true): Promise<void> {
+    isVaultUnlocked.value = false
+    isAlbumsLockVisible.value = false
+    isAddHiddenModalOpen.value = false
+    if (isMemoryViewerOpen.value && selectedPhoto.value?.isHidden) {
+      isMemoryViewerOpen.value = false
+    }
+    clearSelection()
+    if (navigateToAlbums) {
+      selectedAlbumId.value = null
+      activeSection.value = 'albums'
+    }
+    try {
+      const res = await window.api.memories.lockVault()
+      if (res.ok) {
+        applySnapshot(res.data)
+      }
+    } catch {
+      // ignore lock cleanup failure
+    }
+  }
+
+  async function hidePhotos(photoIds: string[], closeAddModal = false): Promise<boolean> {
+    const plainIds = [...photoIds]
+    if (plainIds.length === 0 || isMutating.value) return false
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.setHidden(plainIds, true)
+      if (res.ok) {
+        applySnapshot(res.data)
+        selectedIds.value = selectedIds.value.filter((id) => !plainIds.includes(id))
+        if (selectedPhotoId.value && plainIds.includes(selectedPhotoId.value)) {
+          selectedPhotoId.value =
+            selectedIds.value.length > 0 ? selectedIds.value[selectedIds.value.length - 1] : null
+        }
+        if (closeAddModal) {
+          isAddHiddenModalOpen.value = false
+        }
+        showToast(
+          'success',
+          `Hidden ${plainIds.length} ${plainIds.length === 1 ? 'item' : 'items'}`
+        )
+        return true
+      } else {
+        showToast('error', res.error)
+        return false
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to hide items.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function unhidePhotos(photoIds: string[]): Promise<boolean> {
+    const plainIds = [...photoIds]
+    if (plainIds.length === 0 || isMutating.value) return false
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.setHidden(plainIds, false)
+      if (res.ok) {
+        applySnapshot(res.data)
+        selectedIds.value = selectedIds.value.filter((id) => !plainIds.includes(id))
+        if (selectedPhotoId.value && plainIds.includes(selectedPhotoId.value)) {
+          selectedPhotoId.value =
+            selectedIds.value.length > 0 ? selectedIds.value[selectedIds.value.length - 1] : null
+        }
+        showToast(
+          'success',
+          `Unhidden ${plainIds.length} ${plainIds.length === 1 ? 'item' : 'items'} back to Library`
+        )
+        return true
+      } else {
+        showToast('error', res.error)
+        return false
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to unhide items.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function importIntoHidden(): Promise<boolean> {
+    if (!isVaultUnlocked.value || isMutating.value) return false
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.pickAndImportHidden()
+      if (!res.ok) {
+        showToast('error', res.error)
+        return false
+      }
+      applySnapshot(res.data.snapshot)
+      if (res.data.canceled) return false
+
+      if (res.data.importedCount > 0) {
+        showToast(
+          'success',
+          `Added ${res.data.importedCount} ${res.data.importedCount === 1 ? 'item' : 'items'} to Hidden Vault`
+        )
+        isAddHiddenModalOpen.value = false
+        return true
+      }
+      if (res.data.skippedCount > 0) {
+        showToast('success', 'Moved matching files into Hidden Vault')
+        isAddHiddenModalOpen.value = false
+        return true
+      }
+      showToast('error', 'No supported image or video files found')
+      return false
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to import hidden media.')
+      return false
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  function openAddHiddenModal(): void {
+    if (!isVaultUnlocked.value) return
+    isAddHiddenModalOpen.value = true
+  }
+
+  function closeAddHiddenModal(): void {
+    isAddHiddenModalOpen.value = false
+  }
+
   return {
     memories,
     albums,
@@ -939,10 +1199,17 @@ export const useMemoriesStore = defineStore('memories', () => {
     isRenameAlbumModalOpen,
     isDeleteAlbumModalOpen,
     isAddPhotosToAlbumModalOpen,
+    hasVaultPasscode,
+    isVaultUnlocked,
+    isAlbumsLockVisible,
+    isPasscodeModalOpen,
+    passcodeModalMode,
+    isAddHiddenModalOpen,
     flyToTrashJob,
     flyingPhotoIds,
     toast,
     activeMemories,
+    hiddenMemories,
     libraryCount,
     videosCount,
     favoritesCount,
@@ -1001,6 +1268,19 @@ export const useMemoriesStore = defineStore('memories', () => {
     openDeleteAlbumModal,
     closeDeleteAlbumModal,
     openAddPhotosToAlbumModal,
-    closeAddPhotosToAlbumModal
+    closeAddPhotosToAlbumModal,
+    revealAlbumsLock,
+    hideAlbumsLock,
+    openVaultPasscodeModal,
+    openChangePasscodeModal,
+    closePasscodeModal,
+    submitVaultPasscode,
+    changeVaultPasscode,
+    lockVault,
+    hidePhotos,
+    unhidePhotos,
+    importIntoHidden,
+    openAddHiddenModal,
+    closeAddHiddenModal
   }
 })

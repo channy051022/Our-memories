@@ -18,6 +18,7 @@ import {
 } from './services/mediaImporter'
 
 let memoriesDb: MemoriesDatabase | null = null
+let isVaultUnlocked = false
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -110,13 +111,17 @@ function createLocalMediaResponse(filePath: string, request: Request): Response 
 
 function importFromPaths(
   rawPaths: string[],
-  targetAlbumId?: string
+  targetAlbumId?: string,
+  isHidden = false
 ): Omit<ImportMediaResultDTO, 'canceled'> {
   const filePaths = collectSupportedMediaPaths(rawPaths)
   const records = filePaths
     .map((filePath) => extractMediaMetadata(filePath))
     .filter((item): item is NonNullable<typeof item> => item !== null)
-  return getDb().importMediaFiles(records, targetAlbumId)
+  return getDb().importMediaFiles(records, targetAlbumId, {
+    isHidden,
+    includeHiddenInSnapshot: isVaultUnlocked
+  })
 }
 
 function createWindow(): void {
@@ -177,11 +182,17 @@ app.whenReady().then(() => {
     try {
       const url = new URL(request.url)
       const photoId = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
-      const filePath = memoriesDb?.getPhotoFilePath(photoId)
-      if (!filePath || !existsSync(filePath)) {
+      const info = memoriesDb?.getPhotoAccessInfo(photoId)
+      if (!info) {
         return new Response('Not Found', { status: 404 })
       }
-      return createLocalMediaResponse(filePath, request)
+      if (info.isHidden && !isVaultUnlocked) {
+        return new Response('Forbidden', { status: 403 })
+      }
+      if (!existsSync(info.filePath)) {
+        return new Response('Not Found', { status: 404 })
+      }
+      return createLocalMediaResponse(info.filePath, request)
     } catch {
       return new Response('Bad Request', { status: 400 })
     }
@@ -418,6 +429,115 @@ app.whenReady().then(() => {
         throw new Error('Invalid restore payload.')
       }
       return getDb().restorePhotosFromTrash(payload.photoIds)
+    })
+  })
+
+  ipcMain.handle('memories:get-vault-status', () => {
+    return handleSafe(() => ({
+      hasPasscode: getDb().hasVaultPasscode(),
+      isUnlocked: isVaultUnlocked
+    }))
+  })
+
+  ipcMain.handle('memories:setup-vault-passcode', (_event, payload: { passcode: string }) => {
+    return handleSafe(() => {
+      if (!payload || typeof payload.passcode !== 'string') {
+        throw new Error('Invalid passcode payload.')
+      }
+      isVaultUnlocked = true
+      return getDb().setupVaultPasscode(payload.passcode)
+    })
+  })
+
+  ipcMain.handle('memories:unlock-vault', (_event, payload: { passcode: string }) => {
+    return handleSafe(() => {
+      if (!payload || typeof payload.passcode !== 'string') {
+        throw new Error('Invalid passcode payload.')
+      }
+      const ok = getDb().verifyVaultPasscode(payload.passcode)
+      if (!ok) {
+        throw new Error('Incorrect passcode. Please try again.')
+      }
+      isVaultUnlocked = true
+      getDb().setVaultUnlocked(true)
+      return getDb().getSnapshot(true)
+    })
+  })
+
+  ipcMain.handle('memories:lock-vault', () => {
+    return handleSafe(() => {
+      isVaultUnlocked = false
+      getDb().setVaultUnlocked(false)
+      return getDb().getSnapshot(false)
+    })
+  })
+
+  ipcMain.handle(
+    'memories:change-vault-passcode',
+    (_event, payload: { currentPasscode: string; newPasscode: string }) => {
+      return handleSafe(() => {
+        if (
+          !payload ||
+          typeof payload.currentPasscode !== 'string' ||
+          typeof payload.newPasscode !== 'string'
+        ) {
+          throw new Error('Invalid passcode change payload.')
+        }
+        getDb().changeVaultPasscode(payload.currentPasscode, payload.newPasscode)
+        return { updated: true }
+      })
+    }
+  )
+
+  ipcMain.handle(
+    'memories:set-hidden',
+    (_event, payload: { photoIds: string[]; isHidden: boolean }) => {
+      return handleSafe(() => {
+        if (!payload || !Array.isArray(payload.photoIds)) {
+          throw new Error('Invalid hide payload.')
+        }
+        return getDb().setPhotosHidden(payload.photoIds, Boolean(payload.isHidden), isVaultUnlocked)
+      })
+    }
+  )
+
+  ipcMain.handle('memories:pick-and-import-hidden', (event) => {
+    return handleSafeAsync(async () => {
+      if (!isVaultUnlocked) {
+        throw new Error('Unlock the Hidden Vault first.')
+      }
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const allExts = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS].map((ext) => ext.slice(1))
+      const imageExts = [...IMAGE_EXTENSIONS].map((ext) => ext.slice(1))
+      const videoExts = [...VIDEO_EXTENSIONS].map((ext) => ext.slice(1))
+
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Import to Hidden Vault',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: 'Images & Videos', extensions: allExts },
+          { name: 'Images', extensions: imageExts },
+          { name: 'Videos', extensions: videoExts }
+        ]
+      }
+
+      const result = win
+        ? await dialog.showOpenDialog(win, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return {
+          canceled: true,
+          importedCount: 0,
+          skippedCount: 0,
+          snapshot: getDb().getSnapshot(true)
+        }
+      }
+
+      return {
+        canceled: false,
+        ...importFromPaths(result.filePaths, undefined, true)
+      }
     })
   })
 

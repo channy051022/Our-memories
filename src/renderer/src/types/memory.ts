@@ -1,5 +1,12 @@
 export type NavSectionId =
-  'library' | 'albums' | 'recently-added' | 'favorites' | 'videos' | 'duplicates' | 'trash'
+  | 'library'
+  | 'albums'
+  | 'recently-added'
+  | 'favorites'
+  | 'videos'
+  | 'duplicates'
+  | 'trash'
+  | 'hidden'
 
 export type MediaType = 'photo' | 'video'
 
@@ -32,6 +39,7 @@ export interface MemoryItem {
   isRecentlyAdded?: boolean
   isDuplicate?: boolean
   isTrashed?: boolean
+  isHidden?: boolean
   locationName?: string
   filePath: string
   camera?: string

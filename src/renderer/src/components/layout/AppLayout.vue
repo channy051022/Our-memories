@@ -53,7 +53,9 @@ function onKeyDown(event: KeyboardEvent): void {
     store.isConfirmTrashOpen ||
     store.isRenameAlbumModalOpen ||
     store.isDeleteAlbumModalOpen ||
-    store.isAddPhotosToAlbumModalOpen
+    store.isAddPhotosToAlbumModalOpen ||
+    store.isPasscodeModalOpen ||
+    store.isAddHiddenModalOpen
   ) {
     return
   }

@@ -8,12 +8,14 @@ interface Props {
   memory: MemoryItem
   selected?: boolean
   isTrash?: boolean
+  isHidden?: boolean
   isFlyingOut?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   selected: false,
   isTrash: false,
+  isHidden: false,
   isFlyingOut: false
 })
 
@@ -23,6 +25,7 @@ const emit = defineEmits<{
   toggleFavorite: [id: string]
   swipeTrash: [payload: { id: string; rect: FlyRect }]
   swipeRestore: [id: string]
+  contextmenu: [payload: { id: string; x: number; y: number }]
 }>()
 
 const foregroundEl = ref<HTMLElement | null>(null)
@@ -37,7 +40,7 @@ const {
   onPointerCancel,
   consumeSuppressedClick
 } = useSwipeAction({
-  allowRight: () => !props.isTrash && !props.isFlyingOut,
+  allowRight: () => !props.isTrash && !props.isHidden && !props.isFlyingOut,
   allowLeft: () => props.isTrash && !props.isFlyingOut,
   onSwipeRight: () => {
     const el = foregroundEl.value
@@ -111,6 +114,9 @@ function handleClick(event: MouseEvent): void {
       @pointercancel="onPointerCancel"
       @click="handleClick"
       @dblclick="emit('open', memory.id)"
+      @contextmenu.prevent="
+        emit('contextmenu', { id: memory.id, x: $event.clientX, y: $event.clientY })
+      "
       @keydown.enter.prevent="emit('open', memory.id)"
     >
       <video

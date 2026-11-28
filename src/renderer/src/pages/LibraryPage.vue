@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { FolderPlus, ImagePlus, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
+import {
+  Eye,
+  EyeOff,
+  FolderPlus,
+  Heart,
+  ImagePlus,
+  Pencil,
+  Pin,
+  PinOff,
+  RotateCcw,
+  Trash2
+} from 'lucide-vue-next'
 import AlbumFolder from '@/components/albums/AlbumFolder.vue'
 import PhotoGrid from '@/components/gallery/PhotoGrid.vue'
 import { useMemoriesStore } from '@/stores/memories'
@@ -13,13 +24,27 @@ interface AlbumMenuState {
   y: number
 }
 
+interface MediaMenuState {
+  x: number
+  y: number
+}
+
 const albumContextMenu = ref<AlbumMenuState | null>(null)
+const mediaContextMenu = ref<MediaMenuState | null>(null)
 
 const contextAlbum = computed(() =>
   albumContextMenu.value
     ? (store.albums.find((a) => a.id === albumContextMenu.value?.albumId) ?? null)
     : null
 )
+
+const mediaMenuLabel = computed(() => {
+  const n = store.selectedIds.length
+  if (n === 1 && store.selectedPhoto) {
+    return store.selectedPhoto.filename
+  }
+  return `${n} ${n === 1 ? 'item' : 'items'} selected`
+})
 
 const hasActiveFilters = computed(
   () =>
@@ -35,6 +60,7 @@ function clearFilters(): void {
 }
 
 function openAlbumMenu(payload: { albumId: string; x: number; y: number }): void {
+  closeMediaMenu()
   const menuWidth = 216
   const menuHeight = 188
   const clampedX = Math.max(12, Math.min(payload.x, window.innerWidth - menuWidth - 12))
@@ -50,9 +76,68 @@ function closeAlbumMenu(): void {
   albumContextMenu.value = null
 }
 
+function openMediaMenu(payload: { id: string; x: number; y: number }): void {
+  closeAlbumMenu()
+  if (!store.selectedIds.includes(payload.id)) {
+    store.selectPhoto(payload.id)
+  }
+  const menuWidth = 224
+  const menuHeight = store.activeSection === 'trash' ? 96 : 216
+  const clampedX = Math.max(12, Math.min(payload.x, window.innerWidth - menuWidth - 12))
+  const clampedY = Math.max(12, Math.min(payload.y, window.innerHeight - menuHeight - 12))
+  mediaContextMenu.value = {
+    x: clampedX,
+    y: clampedY
+  }
+}
+
+function closeMediaMenu(): void {
+  mediaContextMenu.value = null
+}
+
+function closeAllMenus(): void {
+  closeAlbumMenu()
+  closeMediaMenu()
+}
+
+async function handleMediaMenuFavorites(): Promise<void> {
+  closeMediaMenu()
+  await store.bulkToggleFavorites()
+}
+
+function handleMediaMenuAddToAlbum(): void {
+  closeMediaMenu()
+  store.openAddToAlbumSheet()
+}
+
+async function handleMediaMenuHide(): Promise<void> {
+  closeMediaMenu()
+  await store.hidePhotos([...store.selectedIds])
+}
+
+async function handleMediaMenuUnhide(): Promise<void> {
+  closeMediaMenu()
+  await store.unhidePhotos([...store.selectedIds])
+}
+
+function handleMediaMenuMoveToTrash(): void {
+  closeMediaMenu()
+  store.openTrashConfirm()
+}
+
+async function handleMediaMenuRestore(): Promise<void> {
+  closeMediaMenu()
+  await store.restorePhotos([...store.selectedIds])
+}
+
 function handleOpenAlbum(albumId: string): void {
   closeAlbumMenu()
   store.selectAlbum(albumId)
+}
+
+function handleOpenPhoto(photoId: string): void {
+  closeAllMenus()
+  store.openViewer(photoId)
 }
 
 function handleMenuAddPhotos(): void {
@@ -80,30 +165,33 @@ async function handleMenuTogglePin(): Promise<void> {
 }
 
 function onGlobalPointerDown(event: PointerEvent): void {
-  if (!albumContextMenu.value) return
   const target = event.target as HTMLElement | null
-  if (target?.closest('[data-album-context-menu]')) return
-  closeAlbumMenu()
+  if (albumContextMenu.value && !target?.closest('[data-album-context-menu]')) {
+    closeAlbumMenu()
+  }
+  if (mediaContextMenu.value && !target?.closest('[data-media-context-menu]')) {
+    closeMediaMenu()
+  }
 }
 
 function onGlobalKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && albumContextMenu.value) {
-    closeAlbumMenu()
+  if (event.key === 'Escape') {
+    closeAllMenus()
   }
 }
 
 onMounted(() => {
   window.addEventListener('pointerdown', onGlobalPointerDown)
   window.addEventListener('keydown', onGlobalKeyDown)
-  window.addEventListener('scroll', closeAlbumMenu, true)
-  window.addEventListener('resize', closeAlbumMenu)
+  window.addEventListener('scroll', closeAllMenus, true)
+  window.addEventListener('resize', closeAllMenus)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', onGlobalPointerDown)
   window.removeEventListener('keydown', onGlobalKeyDown)
-  window.removeEventListener('scroll', closeAlbumMenu, true)
-  window.removeEventListener('resize', closeAlbumMenu)
+  window.removeEventListener('scroll', closeAllMenus, true)
+  window.removeEventListener('resize', closeAllMenus)
 })
 </script>
 
@@ -145,17 +233,20 @@ onBeforeUnmount(() => {
       :selected-ids="store.selectedIds"
       :flying-ids="store.flyingPhotoIds"
       :is-trash="store.activeSection === 'trash'"
+      :is-hidden="store.activeSection === 'hidden'"
       :has-filters="hasActiveFilters"
       :view-mode="store.viewMode"
       :columns="store.gridColumns"
       :group-by-date="store.groupByDate"
       @select="store.selectPhoto($event.id, { multi: $event.multi, range: $event.range })"
-      @open="store.openViewer($event)"
+      @open="handleOpenPhoto($event)"
       @toggle-favorite="store.toggleFavorite($event)"
       @swipe-trash="store.startSwipeTrashAnimation($event.id, $event.rect)"
       @swipe-restore="store.restorePhotos([$event])"
+      @contextmenu="openMediaMenu($event)"
       @clear-filters="clearFilters"
       @request-import="store.openImportPlaceholder()"
+      @request-add-hidden="store.openAddHiddenModal()"
     />
 
     <!-- Right-Click Album Folder Context Menu -->
@@ -224,6 +315,106 @@ onBeforeUnmount(() => {
           >
             <Trash2 class="size-3.5" />
             <span>Delete album</span>
+          </button>
+        </div>
+      </Transition>
+
+      <!-- Right-Click Media Context Menu -->
+      <Transition
+        enter-active-class="transition duration-120 ease-out"
+        enter-from-class="scale-95 opacity-0"
+        enter-to-class="scale-100 opacity-100"
+        leave-active-class="transition duration-75 ease-in"
+        leave-from-class="scale-100 opacity-100"
+        leave-to-class="scale-95 opacity-0"
+      >
+        <div
+          v-if="mediaContextMenu && store.selectedIds.length > 0"
+          data-media-context-menu
+          role="menu"
+          aria-label="Selected media actions"
+          class="glass-dialog fixed z-50 w-56 origin-top-left rounded-2xl p-1.5"
+          :style="{
+            left: `${mediaContextMenu.x}px`,
+            top: `${mediaContextMenu.y}px`
+          }"
+        >
+          <div class="mb-1 truncate px-2.5 py-1 text-[11px] font-medium text-neutral-500">
+            {{ mediaMenuLabel }}
+          </div>
+
+          <button
+            v-if="store.activeSection === 'hidden'"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
+            @click="handleMediaMenuUnhide"
+          >
+            <Eye class="size-3.5 text-neutral-600" />
+            <span>Unhide to Library</span>
+          </button>
+
+          <button
+            v-if="store.activeSection !== 'trash'"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
+            @click="handleMediaMenuFavorites"
+          >
+            <Heart
+              class="size-3.5"
+              :class="store.allSelectedAreFavorites ? 'text-neutral-600' : 'text-rose-500'"
+              :fill="store.allSelectedAreFavorites ? 'none' : 'currentColor'"
+            />
+            <span>
+              {{ store.allSelectedAreFavorites ? 'Remove from Favorites' : 'Add to Favorites' }}
+            </span>
+          </button>
+
+          <button
+            v-if="store.activeSection !== 'trash' && store.activeSection !== 'hidden'"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
+            @click="handleMediaMenuAddToAlbum"
+          >
+            <FolderPlus class="size-3.5 text-neutral-600" />
+            <span>Add to Album</span>
+          </button>
+
+          <button
+            v-if="store.activeSection !== 'trash' && store.activeSection !== 'hidden'"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
+            @click="handleMediaMenuHide"
+          >
+            <EyeOff class="size-3.5 text-neutral-600" />
+            <span>Hide Photos / Videos</span>
+          </button>
+
+          <div v-if="store.activeSection !== 'trash'" class="my-1 h-px bg-neutral-900/8" />
+
+          <button
+            v-if="store.activeSection !== 'trash'"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-red-600 transition-colors hover:bg-red-500/10"
+            @click="handleMediaMenuMoveToTrash"
+          >
+            <Trash2 class="size-3.5" />
+            <span>Move to Trash</span>
+          </button>
+
+          <button
+            v-else
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
+            @click="handleMediaMenuRestore"
+          >
+            <RotateCcw class="size-3.5 text-neutral-600" />
+            <span>Restore from Trash</span>
           </button>
         </div>
       </Transition>
