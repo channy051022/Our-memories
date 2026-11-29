@@ -43,6 +43,7 @@ const memories = {
     ipcRenderer.invoke('memories:create-album', {
       name: payload.name,
       coverPhotoId: payload.coverPhotoId ?? null,
+      color: payload.color ?? null,
       photoIds: payload.photoIds ? [...payload.photoIds] : []
     }),
   renameAlbum: (

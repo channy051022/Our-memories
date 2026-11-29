@@ -50,6 +50,7 @@ export interface AlbumItem {
   id: string
   name: string
   coverPhotoId: string | null
+  color: string | null
   coverSrc: string
   coverPhotos: string[]
   photoCount: number

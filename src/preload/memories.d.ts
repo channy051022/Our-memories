@@ -29,6 +29,7 @@ export interface DbAlbumDTO {
   id: string
   name: string
   coverPhotoId: string | null
+  color: string | null
   isPinned: boolean
   createdAt: string
   updatedAt: string
@@ -70,5 +71,6 @@ export interface VaultStatusDTO {
 export interface CreateAlbumInput {
   name: string
   coverPhotoId?: string | null
+  color?: string | null
   photoIds?: string[]
 }

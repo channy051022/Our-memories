@@ -146,6 +146,7 @@ export const useMemoriesStore = defineStore('memories', () => {
         id: dto.id,
         name: dto.name,
         coverPhotoId: dto.coverPhotoId,
+        color: dto.color,
         coverSrc,
         coverPhotos: orderedCovers,
         photoCount: dto.photoCount,
@@ -528,6 +529,7 @@ export const useMemoriesStore = defineStore('memories', () => {
   async function createAlbum(input: {
     name: string
     coverPhotoId?: string | null
+    color?: string | null
     attachSelected?: boolean
   }): Promise<boolean> {
     if (isMutating.value) return false
@@ -542,6 +544,7 @@ export const useMemoriesStore = defineStore('memories', () => {
       const res = await window.api.memories.createAlbum({
         name: trimmed,
         coverPhotoId: input.coverPhotoId ?? null,
+        color: input.color ?? null,
         photoIds: input.attachSelected ? [...selectedIds.value] : []
       })
       if (res.ok) {

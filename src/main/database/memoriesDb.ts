@@ -35,6 +35,7 @@ export interface DbAlbumDTO {
   id: string
   name: string
   coverPhotoId: string | null
+  color: string | null
   isPinned: boolean
   createdAt: string
   updatedAt: string
@@ -76,6 +77,7 @@ export interface VaultStatusDTO {
 export interface CreateAlbumInput {
   name: string
   coverPhotoId?: string | null
+  color?: string | null
   photoIds?: string[]
 }
 
@@ -166,6 +168,7 @@ export class MemoriesDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL COLLATE NOCASE UNIQUE,
         cover_photo_id TEXT REFERENCES photos(id) ON DELETE SET NULL,
+        color TEXT,
         is_pinned INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -199,6 +202,9 @@ export class MemoriesDatabase {
     const albumCols = this.db.prepare('PRAGMA table_info(albums)').all() as Array<{ name: string }>
     if (!albumCols.some((col) => col.name === 'is_pinned')) {
       this.db.exec('ALTER TABLE albums ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;')
+    }
+    if (!albumCols.some((col) => col.name === 'color')) {
+      this.db.exec('ALTER TABLE albums ADD COLUMN color TEXT;')
     }
   }
 
@@ -438,6 +444,7 @@ export class MemoriesDatabase {
           a.id,
           a.name,
           a.cover_photo_id,
+          a.color,
           a.is_pinned,
           a.created_at,
           a.updated_at,
@@ -455,6 +462,7 @@ export class MemoriesDatabase {
       id: String(row.id),
       name: String(row.name),
       coverPhotoId: row.cover_photo_id ? String(row.cover_photo_id) : null,
+      color: row.color ? String(row.color) : null,
       isPinned: Number(row.is_pinned ?? 0) === 1,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -519,12 +527,15 @@ export class MemoriesDatabase {
       validCoverPhotoId = uniquePhotoIds[0]
     }
 
+    const trimmedColor = input.color?.trim() ?? ''
+    const validColor = /^#[0-9a-f]{6}$/i.test(trimmedColor) ? trimmedColor.toLowerCase() : null
+
     this.runInTransaction(() => {
       this.db
         .prepare(
-          'INSERT INTO albums (id, name, cover_photo_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+          'INSERT INTO albums (id, name, cover_photo_id, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
         )
-        .run(albumId, trimmedName, validCoverPhotoId, now, now)
+        .run(albumId, trimmedName, validCoverPhotoId, validColor, now, now)
 
       if (uniquePhotoIds.length > 0) {
         const insertLink = this.db.prepare(

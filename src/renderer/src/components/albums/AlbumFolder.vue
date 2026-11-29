@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
 import { Check, Folder, Pin } from 'lucide-vue-next'
+import { buildAlbumGlassStyles } from '@/lib/albumColors'
 import type { AlbumItem } from '@/types/memory'
 
 interface Props {
@@ -27,6 +28,8 @@ const photos = computed(() => {
   const list = props.coverPhotos ?? props.album.coverPhotos ?? []
   return list.slice(0, 3)
 })
+
+const glassStyles = computed(() => buildAlbumGlassStyles(props.album.color))
 </script>
 
 <template>
@@ -57,12 +60,14 @@ const photos = computed(() => {
 
       <!-- Layer 1: Rear Folder Tab (visible cleanly at upper-left) -->
       <div
-        class="absolute top-[7%] left-[6.5%] z-0 h-[14%] w-[34%] rounded-t-[11px] border border-b-0 border-white/75 bg-[#cfd4dc]/88 shadow-2xs transition-colors duration-300 group-hover:bg-[#d6dbe3]/95"
+        class="absolute top-[7%] left-[6.5%] z-0 h-[14%] w-[34%] rounded-t-[11px] border border-b-0 border-white/75 shadow-2xs transition-all duration-300 group-hover:brightness-[1.03]"
+        :style="{ background: glassStyles.tabBackground }"
       />
 
       <!-- Layer 2: Rear Folder Body -->
       <div
-        class="absolute inset-x-[6.5%] top-[14%] bottom-[2%] z-0 rounded-[18px] border border-white/75 bg-gradient-to-b from-[#d2d7df]/90 to-[#c3c9d3]/85 shadow-sm transition-shadow duration-300 group-hover:shadow-md"
+        class="absolute inset-x-[6.5%] top-[14%] bottom-[2%] z-0 rounded-[18px] border border-white/75 shadow-sm transition-shadow duration-300 group-hover:shadow-md"
+        :style="{ background: glassStyles.bodyBackground }"
       />
 
       <!-- Layer 3: Overlapping Fanned Photo Thumbnails (real album photos only) -->
@@ -119,7 +124,11 @@ const photos = computed(() => {
         v-else
         class="pointer-events-none absolute inset-x-[6.5%] top-[22%] bottom-[48%] z-10 flex items-center justify-center"
       >
-        <Folder class="size-6 text-neutral-400/70" :stroke-width="1.5" />
+        <Folder
+          class="size-6 text-neutral-400/70"
+          :style="glassStyles.emptyIconColor ? { color: glassStyles.emptyIconColor } : undefined"
+          :stroke-width="1.5"
+        />
       </div>
 
       <!-- Layer 4: Front Frosted White Glass Folder Surface -->
@@ -133,8 +142,7 @@ const photos = computed(() => {
             clipPath: `url(#${clipId})`,
             backdropFilter: 'blur(25px) saturate(110%)',
             WebkitBackdropFilter: 'blur(25px) saturate(110%)',
-            background:
-              'linear-gradient(155deg, rgba(232, 236, 242, 0.78) 0%, rgba(210, 216, 225, 0.64) 52%, rgba(226, 231, 239, 0.82) 100%)'
+            background: glassStyles.frontBackground
           }"
         />
 

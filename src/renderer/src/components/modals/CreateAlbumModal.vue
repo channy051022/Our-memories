@@ -1,14 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Check, FolderPlus, Loader2, X } from 'lucide-vue-next'
+import { Check, FolderPlus, Loader2, Palette, X } from 'lucide-vue-next'
+import { ALBUM_COLOR_PRESETS } from '@/lib/albumColors'
 import { useMemoriesStore } from '@/stores/memories'
 
 const store = useMemoriesStore()
 const albumName = ref('')
 const selectedCoverId = ref<string | null>(null)
+const selectedColor = ref<string | null>(null)
 const attachSelected = ref(false)
 const validationError = ref<string | null>(null)
 const inputEl = ref<HTMLInputElement | null>(null)
+
+const isCustomColorSelected = computed(
+  () =>
+    Boolean(selectedColor.value) &&
+    !ALBUM_COLOR_PRESETS.some((preset) => preset.hex === selectedColor.value)
+)
 
 const coverCandidates = computed(() =>
   store.activeMemories.filter((item) => !item.isDuplicate && item.mediaType === 'photo').slice(0, 8)
@@ -20,6 +28,7 @@ watch(
     if (open) {
       albumName.value = ''
       selectedCoverId.value = null
+      selectedColor.value = null
       attachSelected.value = store.selectedIds.length > 0
       validationError.value = null
       await nextTick()
@@ -33,6 +42,13 @@ watch(albumName, () => {
     validationError.value = null
   }
 })
+
+function handleCustomColorInput(event: Event): void {
+  const value = (event.target as HTMLInputElement).value
+  if (value) {
+    selectedColor.value = value.toLowerCase()
+  }
+}
 
 async function handleCreate(): Promise<void> {
   const trimmed = albumName.value.trim()
@@ -50,6 +66,7 @@ async function handleCreate(): Promise<void> {
   const ok = await store.createAlbum({
     name: trimmed,
     coverPhotoId: selectedCoverId.value,
+    color: selectedColor.value,
     attachSelected: attachSelected.value
   })
   if (!ok && store.toast?.type === 'error') {
@@ -88,7 +105,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2.5">
             <div
-              class="flex size-8 items-center justify-center rounded-lg bg-neutral-100 text-neutral-800"
+              class="flex size-8 items-center justify-center rounded-lg border transition-colors"
+              :style="
+                selectedColor
+                  ? {
+                      backgroundColor: `${selectedColor}26`,
+                      borderColor: `${selectedColor}66`,
+                      color: selectedColor
+                    }
+                  : undefined
+              "
+              :class="selectedColor ? '' : 'border-transparent bg-neutral-100 text-neutral-800'"
             >
               <FolderPlus class="size-4" />
             </div>
@@ -128,6 +155,83 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
             <p v-if="validationError" class="mt-1 text-[11.5px] text-red-600">
               {{ validationError }}
             </p>
+          </div>
+
+          <!-- Folder Color Picker -->
+          <div>
+            <div class="mb-1.5 flex items-center justify-between">
+              <span class="text-[11.5px] font-medium text-neutral-700">
+                Folder color <span class="text-neutral-400">(optional)</span>
+              </span>
+              <span v-if="selectedColor" class="text-[10.5px] uppercase text-neutral-400">
+                {{ selectedColor }}
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-for="preset in ALBUM_COLOR_PRESETS"
+                :key="preset.id"
+                type="button"
+                :title="preset.label"
+                :aria-label="preset.label"
+                class="relative flex size-7 items-center justify-center rounded-full border transition-transform hover:scale-105"
+                :style="
+                  preset.hex
+                    ? { backgroundColor: preset.hex }
+                    : {
+                        background:
+                          'linear-gradient(145deg, rgba(232,236,242,0.95), rgba(202,210,222,0.95))'
+                      }
+                "
+                :class="
+                  selectedColor === preset.hex
+                    ? 'border-neutral-900 ring-2 ring-neutral-900/25 ring-offset-1'
+                    : 'border-neutral-900/15'
+                "
+                @click="selectedColor = preset.hex"
+              >
+                <Check
+                  v-if="selectedColor === preset.hex"
+                  class="size-3.5"
+                  :class="preset.hex ? 'text-white drop-shadow-xs' : 'text-neutral-800'"
+                  :stroke-width="2.6"
+                />
+              </button>
+
+              <!-- Custom Color Picker -->
+              <label
+                title="Custom color"
+                class="relative flex size-7 cursor-pointer items-center justify-center overflow-hidden rounded-full border transition-transform hover:scale-105"
+                :style="
+                  isCustomColorSelected && selectedColor
+                    ? { backgroundColor: selectedColor }
+                    : {
+                        background:
+                          'conic-gradient(from 0deg, #fb7185, #f59e0b, #34d399, #38bdf8, #818cf8, #fb7185)'
+                      }
+                "
+                :class="
+                  isCustomColorSelected
+                    ? 'border-neutral-900 ring-2 ring-neutral-900/25 ring-offset-1'
+                    : 'border-neutral-900/15'
+                "
+              >
+                <input
+                  type="color"
+                  aria-label="Custom folder color"
+                  :value="selectedColor ?? '#38bdf8'"
+                  class="sr-only"
+                  @input="handleCustomColorInput"
+                />
+                <Check
+                  v-if="isCustomColorSelected"
+                  class="size-3.5 text-white drop-shadow-xs"
+                  :stroke-width="2.6"
+                />
+                <Palette v-else class="size-3.5 text-white drop-shadow-xs" />
+              </label>
+            </div>
           </div>
 
           <!-- Optional Cover Photo Picker -->
