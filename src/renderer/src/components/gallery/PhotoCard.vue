@@ -78,6 +78,7 @@ function handleClick(event: MouseEvent): void {
 
 <template>
   <div
+    :data-memory-id="memory.id"
     class="relative aspect-square w-full overflow-hidden rounded-xl transition-opacity duration-150"
     :class="props.isFlyingOut ? 'pointer-events-none scale-95 opacity-0' : 'hover:shadow-md'"
   >

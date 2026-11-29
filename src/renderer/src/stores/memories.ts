@@ -429,6 +429,12 @@ export const useMemoriesStore = defineStore('memories', () => {
     selectedPhotoId.value = null
   }
 
+  function setSelection(ids: string[]): void {
+    const unique = Array.from(new Set(ids))
+    selectedIds.value = unique
+    selectedPhotoId.value = unique.length > 0 ? unique[unique.length - 1] : null
+  }
+
   function selectPhoto(id: string, options?: { multi?: boolean; range?: boolean }): void {
     const list = visibleMemories.value
     if (options?.range && selectedPhotoId.value) {
@@ -1249,6 +1255,7 @@ export const useMemoriesStore = defineStore('memories', () => {
     showToast,
     setActiveSection,
     clearSelection,
+    setSelection,
     selectPhoto,
     stepSelection,
     selectAlbum,

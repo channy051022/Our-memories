@@ -5,13 +5,43 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import DetailsPanel from '@/components/layout/DetailsPanel.vue'
 import WindowTitleBar from '@/components/layout/WindowTitleBar.vue'
+import { useMarqueeSelection } from '@/composables/useMarqueeSelection'
 import { useMemoriesStore } from '@/stores/memories'
 
 const store = useMemoriesStore()
 const isMaximized = ref(false)
 const isDragOver = ref(false)
+const galleryScrollEl = ref<HTMLElement | null>(null)
 let dragCounter = 0
 let cleanupListener: (() => void) | undefined
+
+function isMarqueeEnabled(): boolean {
+  if (store.activeSection === 'albums' && !store.selectedAlbumId) return false
+  if (store.visibleMemories.length === 0) return false
+  return !(
+    store.isMemoryViewerOpen ||
+    store.isImportModalOpen ||
+    store.isCreateAlbumModalOpen ||
+    store.isAddToAlbumSheetOpen ||
+    store.isConfirmTrashOpen ||
+    store.isRenameAlbumModalOpen ||
+    store.isDeleteAlbumModalOpen ||
+    store.isAddPhotosToAlbumModalOpen ||
+    store.isPasscodeModalOpen ||
+    store.isAddHiddenModalOpen
+  )
+}
+
+const {
+  isSelecting: isMarqueeSelecting,
+  marqueeRect,
+  onPointerDown: onGalleryPointerDown
+} = useMarqueeSelection({
+  containerRef: galleryScrollEl,
+  isEnabled: isMarqueeEnabled,
+  getSelectedIds: () => store.selectedIds,
+  onUpdateSelection: (ids) => store.setSelection(ids)
+})
 
 function onDragEnter(event: DragEvent): void {
   if (!event.dataTransfer?.types.includes('Files')) return
@@ -136,9 +166,28 @@ onBeforeUnmount(() => {
         <!-- Center Photo Library -->
         <main class="glass-canvas relative flex min-w-0 flex-1 flex-col p-4 xl:p-5">
           <AppHeader />
-          <div class="minimal-scroll min-h-0 flex-1 overflow-y-auto pr-1">
+          <div
+            ref="galleryScrollEl"
+            class="minimal-scroll min-h-0 flex-1 overflow-y-auto pr-1"
+            :class="isMarqueeSelecting ? 'select-none' : ''"
+            @pointerdown="onGalleryPointerDown"
+          >
             <slot />
           </div>
+
+          <!-- Marquee Drag-to-Select Overlay -->
+          <Teleport to="body">
+            <div
+              v-if="isMarqueeSelecting && marqueeRect"
+              class="pointer-events-none fixed z-40 rounded-lg border border-neutral-900/45 bg-neutral-900/12 shadow-xs backdrop-blur-[1px]"
+              :style="{
+                left: `${marqueeRect.left}px`,
+                top: `${marqueeRect.top}px`,
+                width: `${marqueeRect.width}px`,
+                height: `${marqueeRect.height}px`
+              }"
+            />
+          </Teleport>
 
           <!-- Floating Success / Error Toast -->
           <Transition

@@ -41,6 +41,7 @@ export function useSwipeAction(options: UseSwipeActionOptions): UseSwipeActionRe
 
   function onPointerDown(event: PointerEvent): void {
     if (event.button !== 0 && event.pointerType === 'mouse') return
+    if (event.pointerType === 'mouse' && (event.shiftKey || event.ctrlKey || event.metaKey)) return
     const target = event.target as HTMLElement | null
     if (target?.closest('button')) return
 

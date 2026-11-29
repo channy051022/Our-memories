@@ -114,6 +114,7 @@ const groupedMemories = computed<DateGroup[]>(() => {
         <div
           v-for="item in group.items"
           :key="item.id"
+          :data-memory-id="item.id"
           role="button"
           tabindex="0"
           class="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 transition-colors first:rounded-t-xl last:rounded-b-xl"
