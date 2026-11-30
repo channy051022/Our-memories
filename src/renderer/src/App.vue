@@ -12,6 +12,7 @@ import HiddenPasscodeModal from '@/components/modals/HiddenPasscodeModal.vue'
 import ImportPlaceholderModal from '@/components/modals/ImportPlaceholderModal.vue'
 import MemoryViewerModal from '@/components/modals/MemoryViewerModal.vue'
 import RenameAlbumModal from '@/components/modals/RenameAlbumModal.vue'
+import SlideshowModal from '@/components/modals/SlideshowModal.vue'
 import LibraryPage from '@/pages/LibraryPage.vue'
 import { useMemoriesStore } from '@/stores/memories'
 
@@ -38,4 +39,5 @@ onMounted(() => {
   <ImportPlaceholderModal />
   <MemoryViewerModal />
   <RenameAlbumModal />
+  <SlideshowModal />
 </template>

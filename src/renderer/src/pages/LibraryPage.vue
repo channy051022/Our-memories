@@ -9,6 +9,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Play,
   RotateCcw,
   Trash2
 } from 'lucide-vue-next'
@@ -64,7 +65,7 @@ function clearFilters(): void {
 function openAlbumMenu(payload: { albumId: string; x: number; y: number }): void {
   closeMediaMenu()
   const menuWidth = 216
-  const menuHeight = 188
+  const menuHeight = 228
   const clampedX = Math.max(12, Math.min(payload.x, window.innerWidth - menuWidth - 12))
   const clampedY = Math.max(12, Math.min(payload.y, window.innerHeight - menuHeight - 12))
   albumContextMenu.value = {
@@ -146,6 +147,12 @@ function handleMenuAddPhotos(): void {
   const albumId = albumContextMenu.value?.albumId
   closeAlbumMenu()
   if (albumId) store.openAddPhotosToAlbumModal(albumId)
+}
+
+function handleMenuPlaySlideshow(): void {
+  const albumId = albumContextMenu.value?.albumId
+  closeAlbumMenu()
+  if (albumId) store.startSlideshow(albumId)
 }
 
 function handleMenuRename(): void {
@@ -275,6 +282,16 @@ onBeforeUnmount(() => {
           <div class="mb-1 truncate px-2.5 py-1 text-[11px] font-medium text-neutral-500">
             {{ contextAlbum.name }}
           </div>
+
+          <button
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
+            @click="handleMenuPlaySlideshow"
+          >
+            <Play class="size-3.5 text-neutral-600" />
+            <span>Play slideshow</span>
+          </button>
 
           <button
             type="button"

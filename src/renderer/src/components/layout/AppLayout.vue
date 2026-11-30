@@ -28,7 +28,8 @@ function isMarqueeEnabled(): boolean {
     store.isDeleteAlbumModalOpen ||
     store.isAddPhotosToAlbumModalOpen ||
     store.isPasscodeModalOpen ||
-    store.isAddHiddenModalOpen
+    store.isAddHiddenModalOpen ||
+    store.isSlideshowOpen
   )
 }
 
@@ -85,7 +86,8 @@ function onKeyDown(event: KeyboardEvent): void {
     store.isDeleteAlbumModalOpen ||
     store.isAddPhotosToAlbumModalOpen ||
     store.isPasscodeModalOpen ||
-    store.isAddHiddenModalOpen
+    store.isAddHiddenModalOpen ||
+    store.isSlideshowOpen
   ) {
     return
   }

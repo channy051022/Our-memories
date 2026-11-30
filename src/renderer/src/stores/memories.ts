@@ -60,6 +60,10 @@ export const useMemoriesStore = defineStore('memories', () => {
   const passcodeModalMode = ref<'unlock' | 'setup' | 'change'>('unlock')
   const isAddHiddenModalOpen = ref<boolean>(false)
   const hiddenFavoritesOnly = ref<boolean>(false)
+  const isSlideshowOpen = ref<boolean>(false)
+  const slideshowTitle = ref<string>('Slideshow')
+  const slideshowItems = ref<MemoryItem[]>([])
+  const slideshowStartIndex = ref<number>(0)
   const flyToTrashJob = ref<FlyToTrashJob | null>(null)
   const flyingPhotoIds = ref<string[]>([])
 
@@ -1195,6 +1199,69 @@ export const useMemoriesStore = defineStore('memories', () => {
     clearSelection()
   }
 
+  function sortMemoriesList(list: MemoryItem[]): MemoryItem[] {
+    return [...list].sort((a, b) => {
+      if (sortBy.value === 'oldest') return a.capturedAt.localeCompare(b.capturedAt)
+      if (sortBy.value === 'name') return a.filename.localeCompare(b.filename)
+      return b.capturedAt.localeCompare(a.capturedAt)
+    })
+  }
+
+  function startSlideshow(albumId?: string): void {
+    if (albumId) {
+      const album = albums.value.find((a) => a.id === albumId)
+      if (!album) return
+      const albumList = sortMemoriesList(
+        activeMemories.value.filter((item) => !item.isDuplicate && item.albumIds.includes(albumId))
+      )
+      if (albumList.length === 0) {
+        showToast('error', `“${album.name}” has no photos or videos yet.`)
+        return
+      }
+      slideshowTitle.value = album.name
+      slideshowItems.value = albumList
+      slideshowStartIndex.value = 0
+      isSlideshowOpen.value = true
+      return
+    }
+
+    const baseList = visibleMemories.value
+    if (baseList.length === 0) {
+      showToast('error', 'No photos or videos to play in slideshow.')
+      return
+    }
+
+    if (selectedIds.value.length > 1) {
+      const selectedSet = new Set(selectedIds.value)
+      const picked = baseList.filter((item) => selectedSet.has(item.id))
+      if (picked.length > 0) {
+        slideshowTitle.value = selectedAlbum.value ? selectedAlbum.value.name : 'Library Slideshow'
+        slideshowItems.value = picked
+        slideshowStartIndex.value = 0
+        isSlideshowOpen.value = true
+        return
+      }
+    }
+
+    const startIdx = selectedPhotoId.value
+      ? Math.max(
+          0,
+          baseList.findIndex((item) => item.id === selectedPhotoId.value)
+        )
+      : 0
+
+    slideshowTitle.value = selectedAlbum.value ? selectedAlbum.value.name : 'Library'
+    slideshowItems.value = [...baseList]
+    slideshowStartIndex.value = startIdx
+    isSlideshowOpen.value = true
+  }
+
+  function closeSlideshow(): void {
+    isSlideshowOpen.value = false
+    slideshowItems.value = []
+    slideshowStartIndex.value = 0
+  }
+
   return {
     memories,
     albums,
@@ -1228,6 +1295,10 @@ export const useMemoriesStore = defineStore('memories', () => {
     passcodeModalMode,
     isAddHiddenModalOpen,
     hiddenFavoritesOnly,
+    isSlideshowOpen,
+    slideshowTitle,
+    slideshowItems,
+    slideshowStartIndex,
     flyToTrashJob,
     flyingPhotoIds,
     toast,
@@ -1307,6 +1378,8 @@ export const useMemoriesStore = defineStore('memories', () => {
     importIntoHidden,
     openAddHiddenModal,
     closeAddHiddenModal,
-    toggleHiddenFavoritesFilter
+    toggleHiddenFavoritesFilter,
+    startSlideshow,
+    closeSlideshow
   }
 })

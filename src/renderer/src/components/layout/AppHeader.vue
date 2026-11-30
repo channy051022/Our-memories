@@ -13,6 +13,7 @@ import {
   Lock,
   Minus,
   PanelRight,
+  Play,
   Plus,
   Upload,
   X
@@ -251,6 +252,21 @@ function handleAlbumsTitleDblClick(): void {
           </button>
         </div>
       </template>
+
+      <!-- Slideshow Trigger (Library & Opened Album) -->
+      <button
+        v-if="
+          (store.activeSection === 'library' ||
+            (store.activeSection === 'albums' && Boolean(store.selectedAlbum))) &&
+          store.visibleMemories.length > 0
+        "
+        type="button"
+        class="glass-pill flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-neutral-800 transition-colors hover:bg-white"
+        @click="store.startSlideshow()"
+      >
+        <Play class="size-3 fill-current" />
+        <span>Slideshow</span>
+      </button>
 
       <!-- Hidden Vault Controls OR Regular Import Button -->
       <template v-if="store.activeSection === 'hidden'">
