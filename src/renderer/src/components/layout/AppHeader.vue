@@ -146,19 +146,21 @@ function handleAlbumsTitleDblClick(): void {
         >
           <button
             type="button"
-            aria-label="Larger thumbnails"
-            :disabled="store.gridColumns <= 2"
+            aria-label="Zoom out (smaller thumbnails)"
+            title="Zoom out"
+            :disabled="store.gridColumns >= 5"
             class="flex size-6 items-center justify-center rounded-full text-neutral-600 transition-colors hover:bg-neutral-900/6 disabled:opacity-35"
-            @click="store.adjustColumns(-1)"
+            @click="store.adjustColumns(1)"
           >
             <Minus class="size-3.5" />
           </button>
           <button
             type="button"
-            aria-label="Smaller thumbnails"
-            :disabled="store.gridColumns >= 5"
+            aria-label="Zoom in (larger thumbnails)"
+            title="Zoom in"
+            :disabled="store.gridColumns <= 2"
             class="flex size-6 items-center justify-center rounded-full text-neutral-600 transition-colors hover:bg-neutral-900/6 disabled:opacity-35"
-            @click="store.adjustColumns(1)"
+            @click="store.adjustColumns(-1)"
           >
             <Plus class="size-3.5" />
           </button>
