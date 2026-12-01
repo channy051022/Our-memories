@@ -82,6 +82,7 @@ export interface LibrarySnapshotDTO {
   photos: DbPhotoDTO[]
   albums: DbAlbumDTO[]
   photoAlbums: DbPhotoAlbumLinkDTO[]
+  trashLimitBytes: number
 }
 
 export interface AddToAlbumResultDTO {
@@ -110,6 +111,8 @@ export interface CreateAlbumInput {
   color?: string | null
   photoIds?: string[]
 }
+
+export const DEFAULT_TRASH_LIMIT_BYTES = 100 * 1024 * 1024
 
 const LEGACY_SAMPLE_PHOTO_IDS = [
   'mem-01',
@@ -509,7 +512,7 @@ export class MemoriesDatabase {
       createdAt: link.created_at
     }))
 
-    return { photos, albums, photoAlbums }
+    return { photos, albums, photoAlbums, trashLimitBytes: this.getTrashLimitBytes() }
   }
 
   setFavorites(photoIds: string[], isFavorite: boolean): LibrarySnapshotDTO {
@@ -736,6 +739,53 @@ export class MemoriesDatabase {
       )
       for (const id of uniqueIds) {
         stmt.run(now, id)
+      }
+      this.reconcileDuplicates()
+    })
+
+    return this.getSnapshot()
+  }
+
+  getTrashLimitBytes(): number {
+    const row = this.db
+      .prepare("SELECT value FROM app_settings WHERE key = 'trash_limit_bytes'")
+      .get() as { value: string } | undefined
+    const parsed = row ? Number(row.value) : Number.NaN
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed
+    }
+    return DEFAULT_TRASH_LIMIT_BYTES
+  }
+
+  setTrashLimitBytes(limitBytes: number): LibrarySnapshotDTO {
+    if (!Number.isFinite(limitBytes) || limitBytes < 1024 * 1024) {
+      throw new Error('Trash limit must be at least 1 MB.')
+    }
+    const normalized = Math.round(limitBytes)
+    const now = new Date().toISOString()
+    this.db
+      .prepare(
+        `
+        INSERT INTO app_settings (key, value, updated_at)
+        VALUES ('trash_limit_bytes', ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `
+      )
+      .run(String(normalized), now)
+
+    return this.getSnapshot()
+  }
+
+  permanentlyDeletePhotos(photoIds: string[]): LibrarySnapshotDTO {
+    const uniqueIds = Array.from(new Set(photoIds.filter((id) => typeof id === 'string' && id)))
+    if (uniqueIds.length === 0) {
+      throw new Error('Select at least one item to delete permanently.')
+    }
+
+    this.runInTransaction(() => {
+      const stmt = this.db.prepare('DELETE FROM photos WHERE id = ?')
+      for (const id of uniqueIds) {
+        stmt.run(id)
       }
       this.reconcileDuplicates()
     })

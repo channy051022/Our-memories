@@ -85,7 +85,7 @@ function openMediaMenu(payload: { id: string; x: number; y: number }): void {
     store.selectPhoto(payload.id)
   }
   const menuWidth = 224
-  const menuHeight = store.activeSection === 'trash' ? 96 : 216
+  const menuHeight = store.activeSection === 'trash' ? 132 : 216
   const clampedX = Math.max(12, Math.min(payload.x, window.innerWidth - menuWidth - 12))
   const clampedY = Math.max(12, Math.min(payload.y, window.innerHeight - menuHeight - 12))
   mediaContextMenu.value = {
@@ -131,6 +131,11 @@ function handleMediaMenuMoveToTrash(): void {
 async function handleMediaMenuRestore(): Promise<void> {
   closeMediaMenu()
   await store.restorePhotos([...store.selectedIds])
+}
+
+function handleMediaMenuDeletePermanently(): void {
+  closeMediaMenu()
+  store.openTrashLimitPrompt([...store.selectedIds], 'permanent')
 }
 
 function handleOpenAlbum(albumId: string): void {
@@ -426,16 +431,29 @@ onBeforeUnmount(() => {
             <span>Move to Trash</span>
           </button>
 
-          <button
-            v-else
-            type="button"
-            role="menuitem"
-            class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
-            @click="handleMediaMenuRestore"
-          >
-            <RotateCcw class="size-3.5 text-neutral-600" />
-            <span>Restore from Trash</span>
-          </button>
+          <template v-else>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-800 transition-colors hover:bg-neutral-900/6"
+              @click="handleMediaMenuRestore"
+            >
+              <RotateCcw class="size-3.5 text-neutral-600" />
+              <span>Restore from Trash</span>
+            </button>
+
+            <div class="my-1 h-px bg-neutral-900/8" />
+
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] font-medium text-red-600 transition-colors hover:bg-red-500/10"
+              @click="handleMediaMenuDeletePermanently"
+            >
+              <Trash2 class="size-3.5" />
+              <span>Delete Permanently</span>
+            </button>
+          </template>
         </div>
       </Transition>
     </Teleport>

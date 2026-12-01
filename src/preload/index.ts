@@ -63,6 +63,10 @@ const memories = {
     ipcRenderer.invoke('memories:move-to-trash', { photoIds: [...photoIds] }),
   restoreFromTrash: (photoIds: string[]): Promise<IpcResult<LibrarySnapshotDTO>> =>
     ipcRenderer.invoke('memories:restore-from-trash', { photoIds: [...photoIds] }),
+  permanentlyDeletePhotos: (photoIds: string[]): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:permanently-delete-photos', { photoIds: [...photoIds] }),
+  setTrashLimit: (limitBytes: number): Promise<IpcResult<LibrarySnapshotDTO>> =>
+    ipcRenderer.invoke('memories:set-trash-limit', { limitBytes }),
   getVaultStatus: (): Promise<IpcResult<VaultStatusDTO>> =>
     ipcRenderer.invoke('memories:get-vault-status'),
   setupVaultPasscode: (passcode: string): Promise<IpcResult<LibrarySnapshotDTO>> =>

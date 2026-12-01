@@ -432,6 +432,27 @@ app.whenReady().then(() => {
     })
   })
 
+  ipcMain.handle(
+    'memories:permanently-delete-photos',
+    (_event, payload: { photoIds: string[] }) => {
+      return handleSafe(() => {
+        if (!payload || !Array.isArray(payload.photoIds)) {
+          throw new Error('Invalid permanent delete payload.')
+        }
+        return getDb().permanentlyDeletePhotos(payload.photoIds)
+      })
+    }
+  )
+
+  ipcMain.handle('memories:set-trash-limit', (_event, payload: { limitBytes: number }) => {
+    return handleSafe(() => {
+      if (!payload || typeof payload.limitBytes !== 'number') {
+        throw new Error('Invalid trash limit payload.')
+      }
+      return getDb().setTrashLimitBytes(payload.limitBytes)
+    })
+  })
+
   ipcMain.handle('memories:get-vault-status', () => {
     return handleSafe(() => ({
       hasPasscode: getDb().hasVaultPasscode(),

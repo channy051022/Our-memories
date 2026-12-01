@@ -46,6 +46,7 @@ export interface LibrarySnapshotDTO {
   photos: DbPhotoDTO[]
   albums: DbAlbumDTO[]
   photoAlbums: DbPhotoAlbumLinkDTO[]
+  trashLimitBytes: number
 }
 
 export interface AddToAlbumResultDTO {

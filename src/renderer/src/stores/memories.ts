@@ -19,6 +19,21 @@ import type {
   LibrarySnapshotDTO
 } from '../../../preload/memories'
 
+export interface TrashLimitPromptState {
+  photoIds: string[]
+  incomingBytes: number
+  currentTrashBytes: number
+  limitBytes: number
+  mode: 'exceeded' | 'permanent'
+}
+
+export const TRASH_LIMIT_PRESETS_BYTES = [
+  25 * 1024 * 1024,
+  100 * 1024 * 1024,
+  500 * 1024 * 1024,
+  1024 * 1024 * 1024
+]
+
 function toMediaUrl(photoId: string): string {
   return `our-media://file/${encodeURIComponent(photoId)}`
 }
@@ -49,6 +64,8 @@ export const useMemoriesStore = defineStore('memories', () => {
   const isCreateAlbumModalOpen = ref<boolean>(false)
   const isAddToAlbumSheetOpen = ref<boolean>(false)
   const isConfirmTrashOpen = ref<boolean>(false)
+  const trashLimitBytes = ref<number>(100 * 1024 * 1024)
+  const trashLimitPrompt = ref<TrashLimitPromptState | null>(null)
   const albumActionTargetId = ref<string | null>(null)
   const isRenameAlbumModalOpen = ref<boolean>(false)
   const isDeleteAlbumModalOpen = ref<boolean>(false)
@@ -166,6 +183,9 @@ export const useMemoriesStore = defineStore('memories', () => {
       photoId: l.photoId,
       albumId: l.albumId
     }))
+    if (typeof snapshot.trashLimitBytes === 'number' && snapshot.trashLimitBytes > 0) {
+      trashLimitBytes.value = snapshot.trashLimitBytes
+    }
   }
 
   async function initializeLibrary(): Promise<void> {
@@ -303,6 +323,27 @@ export const useMemoriesStore = defineStore('memories', () => {
   const trashCount = computed(
     () => memories.value.filter((item) => item.isTrashed && !item.isHidden).length
   )
+
+  const trashUsedBytes = computed(() =>
+    memories.value
+      .filter((item) => item.isTrashed && !item.isHidden)
+      .reduce((sum, item) => sum + item.fileSizeBytes, 0)
+  )
+
+  const trashUsageSummary = computed(() => {
+    const used = trashUsedBytes.value
+    const limit = trashLimitBytes.value
+    const ratio = limit > 0 ? used / limit : 0
+    return {
+      usedBytes: used,
+      usedLabel: formatStorageBytes(used),
+      limitBytes: limit,
+      limitLabel: formatStorageBytes(limit),
+      ratio,
+      isNearLimit: ratio >= 0.85 && ratio <= 1,
+      isOverLimit: used > limit
+    }
+  })
 
   const selectedPhotos = computed<MemoryItem[]>(() =>
     memories.value.filter((item) => selectedIds.value.includes(item.id))
@@ -719,9 +760,104 @@ export const useMemoriesStore = defineStore('memories', () => {
     }
   }
 
+  function evaluateTrashLimit(photoIds: string[]): { exceeded: boolean; incomingBytes: number } {
+    const unique = Array.from(new Set(photoIds))
+    let incomingBytes = 0
+    for (const id of unique) {
+      const item = memories.value.find((m) => m.id === id)
+      if (item && !item.isTrashed) {
+        incomingBytes += item.fileSizeBytes
+      }
+    }
+    return {
+      exceeded: trashUsedBytes.value + incomingBytes > trashLimitBytes.value,
+      incomingBytes
+    }
+  }
+
+  function openTrashLimitPrompt(photoIds: string[], mode: 'exceeded' | 'permanent'): void {
+    const unique = Array.from(new Set(photoIds))
+    if (unique.length === 0) return
+    const incomingBytes = unique.reduce((sum, id) => {
+      const item = memories.value.find((m) => m.id === id)
+      return sum + (item?.fileSizeBytes ?? 0)
+    }, 0)
+    trashLimitPrompt.value = {
+      photoIds: unique,
+      incomingBytes,
+      currentTrashBytes: trashUsedBytes.value,
+      limitBytes: trashLimitBytes.value,
+      mode
+    }
+  }
+
+  function closeTrashLimitPrompt(): void {
+    trashLimitPrompt.value = null
+  }
+
+  async function confirmTrashLimitPermanentDelete(): Promise<void> {
+    const prompt = trashLimitPrompt.value
+    if (!prompt || prompt.photoIds.length === 0 || isMutating.value) return
+    const ids = [...prompt.photoIds]
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.permanentlyDeletePhotos(ids)
+      if (res.ok) {
+        applySnapshot(res.data)
+        selectedIds.value = selectedIds.value.filter((id) => !ids.includes(id))
+        if (selectedPhotoId.value && ids.includes(selectedPhotoId.value)) {
+          selectedPhotoId.value =
+            selectedIds.value.length > 0 ? selectedIds.value[selectedIds.value.length - 1] : null
+        }
+        trashLimitPrompt.value = null
+        showToast(
+          'success',
+          `Permanently deleted ${ids.length} ${ids.length === 1 ? 'item' : 'items'}`
+        )
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast(
+        'error',
+        error instanceof Error ? error.message : 'Failed to permanently delete items.'
+      )
+    } finally {
+      isMutating.value = false
+    }
+  }
+
+  async function cycleTrashLimit(): Promise<void> {
+    if (isMutating.value) return
+    const currentIdx = TRASH_LIMIT_PRESETS_BYTES.findIndex(
+      (bytes) => bytes === trashLimitBytes.value
+    )
+    const nextBytes = TRASH_LIMIT_PRESETS_BYTES[(currentIdx + 1) % TRASH_LIMIT_PRESETS_BYTES.length]
+    isMutating.value = true
+    try {
+      const res = await window.api.memories.setTrashLimit(nextBytes)
+      if (res.ok) {
+        applySnapshot(res.data)
+        showToast('success', `Trash limit set to ${formatStorageBytes(nextBytes)}`)
+      } else {
+        showToast('error', res.error)
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to update Trash limit.')
+    } finally {
+      isMutating.value = false
+    }
+  }
+
   async function confirmMoveSelectedToTrash(): Promise<void> {
     if (selectedIds.value.length === 0 || isMutating.value) return
     const ids = [...selectedIds.value]
+    const check = evaluateTrashLimit(ids)
+    if (check.exceeded) {
+      isConfirmTrashOpen.value = false
+      openTrashLimitPrompt(ids, 'exceeded')
+      return
+    }
     isMutating.value = true
     try {
       const res = await window.api.memories.moveToTrash(ids)
@@ -757,6 +893,12 @@ export const useMemoriesStore = defineStore('memories', () => {
     if (targetIds.length === 0) return
 
     const orderedIds = [swipedId, ...targetIds.filter((id) => id !== swipedId)]
+    const check = evaluateTrashLimit(orderedIds)
+    if (check.exceeded) {
+      openTrashLimitPrompt(orderedIds, 'exceeded')
+      return
+    }
+
     const previews = orderedIds
       .slice(0, 3)
       .map((id) => memories.value.find((m) => m.id === id))
@@ -807,6 +949,11 @@ export const useMemoriesStore = defineStore('memories', () => {
 
   async function movePhotoToTrash(id: string): Promise<void> {
     if (isMutating.value) return
+    const check = evaluateTrashLimit([id])
+    if (check.exceeded) {
+      openTrashLimitPrompt([id], 'exceeded')
+      return
+    }
     isMutating.value = true
     try {
       const res = await window.api.memories.moveToTrash([id])
@@ -927,6 +1074,11 @@ export const useMemoriesStore = defineStore('memories', () => {
 
   function openTrashConfirm(): void {
     if (selectedIds.value.length === 0) return
+    const check = evaluateTrashLimit(selectedIds.value)
+    if (check.exceeded) {
+      openTrashLimitPrompt(selectedIds.value, 'exceeded')
+      return
+    }
     isConfirmTrashOpen.value = true
   }
 
@@ -1284,6 +1436,10 @@ export const useMemoriesStore = defineStore('memories', () => {
     isCreateAlbumModalOpen,
     isAddToAlbumSheetOpen,
     isConfirmTrashOpen,
+    trashLimitBytes,
+    trashLimitPrompt,
+    trashUsedBytes,
+    trashUsageSummary,
     albumActionTargetId,
     isRenameAlbumModalOpen,
     isDeleteAlbumModalOpen,
@@ -1359,6 +1515,10 @@ export const useMemoriesStore = defineStore('memories', () => {
     closeAddToAlbumSheet,
     openTrashConfirm,
     closeTrashConfirm,
+    openTrashLimitPrompt,
+    closeTrashLimitPrompt,
+    confirmTrashLimitPermanentDelete,
+    cycleTrashLimit,
     openRenameAlbumModal,
     closeRenameAlbumModal,
     openDeleteAlbumModal,

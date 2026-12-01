@@ -38,6 +38,8 @@ export interface MemoriesAPI {
   addToAlbum: (photoIds: string[], albumId: string) => Promise<IpcResult<AddToAlbumResultDTO>>
   moveToTrash: (photoIds: string[]) => Promise<IpcResult<LibrarySnapshotDTO>>
   restoreFromTrash: (photoIds: string[]) => Promise<IpcResult<LibrarySnapshotDTO>>
+  permanentlyDeletePhotos: (photoIds: string[]) => Promise<IpcResult<LibrarySnapshotDTO>>
+  setTrashLimit: (limitBytes: number) => Promise<IpcResult<LibrarySnapshotDTO>>
   getVaultStatus: () => Promise<IpcResult<VaultStatusDTO>>
   setupVaultPasscode: (passcode: string) => Promise<IpcResult<LibrarySnapshotDTO>>
   unlockVault: (passcode: string) => Promise<IpcResult<LibrarySnapshotDTO>>

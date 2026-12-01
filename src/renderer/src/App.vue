@@ -13,6 +13,7 @@ import ImportPlaceholderModal from '@/components/modals/ImportPlaceholderModal.v
 import MemoryViewerModal from '@/components/modals/MemoryViewerModal.vue'
 import RenameAlbumModal from '@/components/modals/RenameAlbumModal.vue'
 import SlideshowModal from '@/components/modals/SlideshowModal.vue'
+import TrashLimitExceedModal from '@/components/modals/TrashLimitExceedModal.vue'
 import LibraryPage from '@/pages/LibraryPage.vue'
 import { useMemoriesStore } from '@/stores/memories'
 
@@ -40,4 +41,5 @@ onMounted(() => {
   <MemoryViewerModal />
   <RenameAlbumModal />
   <SlideshowModal />
+  <TrashLimitExceedModal />
 </template>

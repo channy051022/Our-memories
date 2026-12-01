@@ -15,6 +15,7 @@ import {
   PanelRight,
   Play,
   Plus,
+  Trash2,
   Upload,
   X
 } from 'lucide-vue-next'
@@ -301,8 +302,44 @@ function handleAlbumsTitleDblClick(): void {
         </button>
       </template>
 
+      <template v-else-if="store.activeSection === 'trash'">
+        <button
+          type="button"
+          title="Click to adjust Trash size limit"
+          class="glass-pill tabular-nums flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors hover:bg-white"
+          :class="
+            store.trashUsageSummary.isOverLimit
+              ? 'text-red-600'
+              : store.trashUsageSummary.isNearLimit
+                ? 'text-amber-600'
+                : 'text-neutral-700'
+          "
+          @click="store.cycleTrashLimit()"
+        >
+          <span>
+            Trash: {{ store.trashUsageSummary.usedLabel }} /
+            {{ store.trashUsageSummary.limitLabel }}
+          </span>
+        </button>
+
+        <button
+          v-if="store.trashCount > 0"
+          type="button"
+          class="flex h-8 items-center gap-1.5 rounded-full bg-red-600 px-3 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-red-700"
+          @click="
+            store.openTrashLimitPrompt(
+              store.visibleMemories.map((item) => item.id),
+              'permanent'
+            )
+          "
+        >
+          <Trash2 class="size-3.5" />
+          <span>Empty Trash</span>
+        </button>
+      </template>
+
       <button
-        v-else-if="store.activeSection !== 'duplicates' && store.activeSection !== 'trash'"
+        v-else-if="store.activeSection !== 'duplicates'"
         type="button"
         class="glass-pill flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-neutral-800 transition-colors hover:bg-white"
         @click="store.openImportPlaceholder()"
