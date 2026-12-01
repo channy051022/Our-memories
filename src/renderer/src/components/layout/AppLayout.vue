@@ -46,6 +46,25 @@ const {
   onUpdateSelection: (ids) => store.setSelection(ids)
 })
 
+function onCanvasClick(event: MouseEvent): void {
+  if (store.selectedIds.length === 0) return
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return
+  const target = event.target as HTMLElement | null
+  if (
+    target?.closest(
+      'header, [data-memory-id], button, input, textarea, select, a, [role="status"], [data-album-context-menu], [data-media-context-menu]'
+    )
+  ) {
+    return
+  }
+  const scrollEl = galleryScrollEl.value
+  if (scrollEl && event.target === scrollEl) {
+    const rect = scrollEl.getBoundingClientRect()
+    if (event.clientX >= rect.left + scrollEl.clientWidth) return
+  }
+  store.clearSelection()
+}
+
 function onDragEnter(event: DragEvent): void {
   if (!event.dataTransfer?.types.includes('Files')) return
   dragCounter += 1
@@ -170,7 +189,10 @@ onBeforeUnmount(() => {
         <AppSidebar />
 
         <!-- Center Photo Library -->
-        <main class="glass-canvas relative flex min-w-0 flex-1 flex-col p-4 xl:p-5">
+        <main
+          class="glass-canvas relative flex min-w-0 flex-1 flex-col p-4 xl:p-5"
+          @click="onCanvasClick"
+        >
           <AppHeader />
           <div
             ref="galleryScrollEl"
