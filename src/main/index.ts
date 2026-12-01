@@ -260,6 +260,7 @@ app.whenReady().then(() => {
           canceled: true,
           importedCount: 0,
           skippedCount: 0,
+          trashedMatches: [],
           snapshot: getDb().getSnapshot()
         }
       }
@@ -288,6 +289,7 @@ app.whenReady().then(() => {
           canceled: true,
           importedCount: 0,
           skippedCount: 0,
+          trashedMatches: [],
           snapshot: getDb().getSnapshot()
         }
       }
@@ -391,6 +393,7 @@ app.whenReady().then(() => {
           canceled: true,
           importedCount: 0,
           skippedCount: 0,
+          trashedMatches: [],
           snapshot: getDb().getSnapshot()
         }
       }
@@ -551,6 +554,7 @@ app.whenReady().then(() => {
           canceled: true,
           importedCount: 0,
           skippedCount: 0,
+          trashedMatches: [],
           snapshot: getDb().getSnapshot(true)
         }
       }

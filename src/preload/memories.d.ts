@@ -57,10 +57,17 @@ export interface AddToAlbumResultDTO {
   snapshot: LibrarySnapshotDTO
 }
 
+export interface TrashedImportMatchDTO {
+  id: string
+  filename: string
+}
+
 export interface ImportMediaResultDTO {
   canceled: boolean
   importedCount: number
   skippedCount: number
+  trashedMatches: TrashedImportMatchDTO[]
+  targetAlbumId?: string
   snapshot: LibrarySnapshotDTO
 }
 

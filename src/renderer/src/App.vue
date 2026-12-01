@@ -12,6 +12,7 @@ import HiddenPasscodeModal from '@/components/modals/HiddenPasscodeModal.vue'
 import ImportPlaceholderModal from '@/components/modals/ImportPlaceholderModal.vue'
 import MemoryViewerModal from '@/components/modals/MemoryViewerModal.vue'
 import RenameAlbumModal from '@/components/modals/RenameAlbumModal.vue'
+import RestoreTrashedImportModal from '@/components/modals/RestoreTrashedImportModal.vue'
 import SlideshowModal from '@/components/modals/SlideshowModal.vue'
 import TrashLimitExceedModal from '@/components/modals/TrashLimitExceedModal.vue'
 import LibraryPage from '@/pages/LibraryPage.vue'
@@ -40,6 +41,7 @@ onMounted(() => {
   <ImportPlaceholderModal />
   <MemoryViewerModal />
   <RenameAlbumModal />
+  <RestoreTrashedImportModal />
   <SlideshowModal />
   <TrashLimitExceedModal />
 </template>

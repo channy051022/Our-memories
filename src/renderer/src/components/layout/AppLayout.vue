@@ -30,7 +30,8 @@ function isMarqueeEnabled(): boolean {
     store.isPasscodeModalOpen ||
     store.isAddHiddenModalOpen ||
     store.isSlideshowOpen ||
-    Boolean(store.trashLimitPrompt)
+    Boolean(store.trashLimitPrompt) ||
+    Boolean(store.restoreImportPrompt)
   )
 }
 
@@ -89,7 +90,8 @@ function onKeyDown(event: KeyboardEvent): void {
     store.isPasscodeModalOpen ||
     store.isAddHiddenModalOpen ||
     store.isSlideshowOpen ||
-    Boolean(store.trashLimitPrompt)
+    Boolean(store.trashLimitPrompt) ||
+    Boolean(store.restoreImportPrompt)
   ) {
     return
   }

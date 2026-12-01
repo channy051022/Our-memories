@@ -16,8 +16,14 @@ import type {
   DbAlbumDTO,
   DbPhotoDTO,
   ImportMediaResultDTO,
-  LibrarySnapshotDTO
+  LibrarySnapshotDTO,
+  TrashedImportMatchDTO
 } from '../../../preload/memories'
+
+export interface RestoreImportPromptState {
+  items: TrashedImportMatchDTO[]
+  targetAlbumId?: string
+}
 
 export interface TrashLimitPromptState {
   photoIds: string[]
@@ -66,6 +72,7 @@ export const useMemoriesStore = defineStore('memories', () => {
   const isConfirmTrashOpen = ref<boolean>(false)
   const trashLimitBytes = ref<number>(100 * 1024 * 1024)
   const trashLimitPrompt = ref<TrashLimitPromptState | null>(null)
+  const restoreImportPrompt = ref<RestoreImportPromptState | null>(null)
   const albumActionTargetId = ref<string | null>(null)
   const isRenameAlbumModalOpen = ref<boolean>(false)
   const isDeleteAlbumModalOpen = ref<boolean>(false)
@@ -222,10 +229,53 @@ export const useMemoriesStore = defineStore('memories', () => {
         'success',
         `Imported ${result.importedCount} ${result.importedCount === 1 ? 'item' : 'items'}${skippedNote}`
       )
-    } else if (result.skippedCount > 0) {
-      showToast('success', 'All selected files are already in your library')
-    } else {
-      showToast('error', 'No supported image or video files found')
+    } else if (result.trashedMatches.length === 0) {
+      if (result.skippedCount > 0) {
+        showToast('success', 'All selected files are already in your library')
+      } else {
+        showToast('error', 'No supported image or video files found')
+      }
+    }
+
+    if (result.trashedMatches.length > 0) {
+      restoreImportPrompt.value = {
+        items: result.trashedMatches,
+        targetAlbumId: result.targetAlbumId
+      }
+    }
+  }
+
+  function closeRestoreImportPrompt(): void {
+    restoreImportPrompt.value = null
+  }
+
+  async function confirmRestoreFromImportPrompt(): Promise<void> {
+    const prompt = restoreImportPrompt.value
+    if (!prompt || prompt.items.length === 0 || isMutating.value) return
+    const ids = prompt.items.map((item) => item.id)
+    isMutating.value = true
+    try {
+      const restoreRes = await window.api.memories.restoreFromTrash(ids)
+      if (!restoreRes.ok) {
+        showToast('error', restoreRes.error)
+        return
+      }
+      applySnapshot(restoreRes.data)
+      if (prompt.targetAlbumId) {
+        const albumRes = await window.api.memories.addToAlbum(ids, prompt.targetAlbumId)
+        if (albumRes.ok) {
+          applySnapshot(albumRes.data.snapshot)
+        }
+      }
+      restoreImportPrompt.value = null
+      showToast(
+        'success',
+        `Restored ${ids.length} ${ids.length === 1 ? 'item' : 'items'} from Trash`
+      )
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to restore items.')
+    } finally {
+      isMutating.value = false
     }
   }
 
@@ -673,14 +723,21 @@ export const useMemoriesStore = defineStore('memories', () => {
           'success',
           `Imported ${res.data.importedCount} ${res.data.importedCount === 1 ? 'item' : 'items'} into “${albumTitle}”`
         )
-        return true
+      } else if (res.data.trashedMatches.length === 0) {
+        if (res.data.skippedCount > 0) {
+          showToast('success', `Linked matching files to “${albumTitle}”`)
+        } else {
+          showToast('error', 'No supported image or video files found')
+        }
       }
-      if (res.data.skippedCount > 0) {
-        showToast('success', `Linked matching files to “${albumTitle}”`)
-        return true
+
+      if (res.data.trashedMatches.length > 0) {
+        restoreImportPrompt.value = {
+          items: res.data.trashedMatches,
+          targetAlbumId: albumId
+        }
       }
-      showToast('error', 'No supported image or video files found')
-      return false
+      return res.data.importedCount > 0 || res.data.skippedCount > 0
     } catch (error) {
       showToast('error', error instanceof Error ? error.message : 'Failed to import into album.')
       return false
@@ -1438,6 +1495,7 @@ export const useMemoriesStore = defineStore('memories', () => {
     isConfirmTrashOpen,
     trashLimitBytes,
     trashLimitPrompt,
+    restoreImportPrompt,
     trashUsedBytes,
     trashUsageSummary,
     albumActionTargetId,
@@ -1519,6 +1577,8 @@ export const useMemoriesStore = defineStore('memories', () => {
     closeTrashLimitPrompt,
     confirmTrashLimitPermanentDelete,
     cycleTrashLimit,
+    closeRestoreImportPrompt,
+    confirmRestoreFromImportPrompt,
     openRenameAlbumModal,
     closeRenameAlbumModal,
     openDeleteAlbumModal,

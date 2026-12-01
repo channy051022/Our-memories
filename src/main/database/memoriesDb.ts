@@ -93,10 +93,17 @@ export interface AddToAlbumResultDTO {
   snapshot: LibrarySnapshotDTO
 }
 
+export interface TrashedImportMatchDTO {
+  id: string
+  filename: string
+}
+
 export interface ImportMediaResultDTO {
   canceled: boolean
   importedCount: number
   skippedCount: number
+  trashedMatches: TrashedImportMatchDTO[]
+  targetAlbumId?: string
   snapshot: LibrarySnapshotDTO
 }
 
@@ -307,6 +314,8 @@ export class MemoriesDatabase {
       return {
         importedCount: 0,
         skippedCount: 0,
+        trashedMatches: [],
+        targetAlbumId,
         snapshot: this.getSnapshot(includeHidden)
       }
     }
@@ -314,10 +323,18 @@ export class MemoriesDatabase {
     const now = new Date().toISOString()
     let importedCount = 0
     let skippedCount = 0
+    const trashedMatches: TrashedImportMatchDTO[] = []
+    const trashedMatchIdSet = new Set<string>()
 
     this.runInTransaction(() => {
       const checkExistingPath = this.db.prepare(
-        'SELECT id FROM photos WHERE lower(file_path) = lower(?)'
+        'SELECT id, filename, is_trashed, is_hidden FROM photos WHERE lower(file_path) = lower(?)'
+      )
+      const checkActiveByHash = this.db.prepare(
+        "SELECT id FROM photos WHERE asset_key = ? AND asset_key != '' AND is_trashed = 0 AND is_hidden = 0"
+      )
+      const checkTrashedByHash = this.db.prepare(
+        "SELECT id, filename FROM photos WHERE asset_key = ? AND asset_key != '' AND is_trashed = 1 AND is_hidden = 0"
       )
       const insertPhoto = this.db.prepare(`
         INSERT INTO photos (
@@ -335,16 +352,31 @@ export class MemoriesDatabase {
       const linkedIds: string[] = []
 
       for (const item of items) {
-        const existing = checkExistingPath.get(item.filePath) as { id: string } | undefined
+        const existing = checkExistingPath.get(item.filePath) as
+          { id: string; filename: string; is_trashed: number; is_hidden: number } | undefined
         if (existing) {
-          skippedCount += 1
           if (hideOnImport) {
+            skippedCount += 1
             this.db
               .prepare(
                 'UPDATE photos SET is_hidden = 1, is_trashed = 0, trashed_at = NULL, updated_at = ? WHERE id = ?'
               )
               .run(now, existing.id)
+            if (targetAlbumId) {
+              linkedIds.push(existing.id)
+            }
+            continue
           }
+
+          if (Number(existing.is_trashed) === 1 && Number(existing.is_hidden) === 0) {
+            if (!trashedMatchIdSet.has(existing.id)) {
+              trashedMatchIdSet.add(existing.id)
+              trashedMatches.push({ id: existing.id, filename: existing.filename })
+            }
+            continue
+          }
+
+          skippedCount += 1
           if (targetAlbumId) {
             linkedIds.push(existing.id)
           }
@@ -352,6 +384,23 @@ export class MemoriesDatabase {
         }
 
         const assetKey = item.assetKey ?? computeFileContentHash(item.filePath)
+        if (!hideOnImport && assetKey) {
+          const activeHashMatch = checkActiveByHash.get(assetKey) as { id: string } | undefined
+          if (!activeHashMatch) {
+            const trashedHashMatch = checkTrashedByHash.get(assetKey) as
+              { id: string; filename: string } | undefined
+            if (trashedHashMatch) {
+              if (!trashedMatchIdSet.has(trashedHashMatch.id)) {
+                trashedMatchIdSet.add(trashedHashMatch.id)
+                trashedMatches.push({
+                  id: trashedHashMatch.id,
+                  filename: trashedHashMatch.filename
+                })
+              }
+              continue
+            }
+          }
+        }
         const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
         insertPhoto.run(
@@ -403,6 +452,8 @@ export class MemoriesDatabase {
     return {
       importedCount,
       skippedCount,
+      trashedMatches,
+      targetAlbumId,
       snapshot: this.getSnapshot(includeHidden)
     }
   }
