@@ -1,17 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Heart,
-  Pause,
-  Play,
-  Repeat,
-  Shuffle,
-  Volume2,
-  VolumeX,
-  X
-} from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Heart, Pause, Play, Repeat, Shuffle, X } from 'lucide-vue-next'
+import VideoVolumeControl from '@/components/ui/VideoVolumeControl.vue'
 import { useMemoriesStore } from '@/stores/memories'
 import type { MemoryItem } from '@/types/memory'
 
@@ -29,6 +19,8 @@ const isPlaying = ref(true)
 const isLooping = ref(true)
 const isShuffled = ref(false)
 const isMuted = ref(false)
+const videoVolume = ref(1)
+const isVolumeMenuOpen = ref(false)
 const intervalMs = ref(5000)
 const progress = ref(0)
 const controlsVisible = ref(true)
@@ -81,7 +73,7 @@ function clearHideControlsTimer(): void {
 function bumpControlsVisibility(): void {
   controlsVisible.value = true
   clearHideControlsTimer()
-  if (store.isSlideshowOpen && isPlaying.value) {
+  if (store.isSlideshowOpen && isPlaying.value && !isVolumeMenuOpen.value) {
     hideControlsTimer = window.setTimeout(() => {
       controlsVisible.value = false
     }, 2800)
@@ -232,6 +224,34 @@ function cycleSpeed(): void {
   }
 }
 
+function updateVideoVolume(nextVolume: number): void {
+  videoVolume.value = nextVolume
+  if (videoEl.value) {
+    videoEl.value.volume = nextVolume
+  }
+  bumpControlsVisibility()
+}
+
+function updateVideoMuted(nextMuted: boolean): void {
+  isMuted.value = nextMuted
+  if (videoEl.value) {
+    videoEl.value.muted = nextMuted
+  }
+  bumpControlsVisibility()
+}
+
+function onVolumeMenuOpenChange(open: boolean): void {
+  isVolumeMenuOpen.value = open
+  bumpControlsVisibility()
+}
+
+function onVideoLoadedMetadata(): void {
+  if (videoEl.value) {
+    videoEl.value.volume = videoVolume.value
+    videoEl.value.muted = isMuted.value
+  }
+}
+
 function onVideoTimeUpdate(): void {
   const el = videoEl.value
   if (!el || !el.duration || !Number.isFinite(el.duration)) return
@@ -273,6 +293,7 @@ watch(
     if (open) {
       isShuffled.value = false
       isPlaying.value = true
+      isVolumeMenuOpen.value = false
       accumulatedElapsed = 0
       progress.value = 0
       buildPlaylist(false)
@@ -380,6 +401,7 @@ onBeforeUnmount(() => {
               autoplay
               playsinline
               class="max-h-full max-w-full rounded-xl shadow-2xl"
+              @loadedmetadata="onVideoLoadedMetadata"
               @timeupdate="onVideoTimeUpdate"
               @ended="onVideoEnded"
               @click.stop="togglePlay"
@@ -484,16 +506,14 @@ onBeforeUnmount(() => {
             {{ intervalMs / 1000 }}s
           </button>
 
-          <button
+          <VideoVolumeControl
             v-if="liveSlide.mediaType === 'video'"
-            type="button"
-            :aria-label="isMuted ? 'Unmute video' : 'Mute video'"
-            class="flex size-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/12 hover:text-white"
-            @click="isMuted = !isMuted"
-          >
-            <VolumeX v-if="isMuted" class="size-3.5" />
-            <Volume2 v-else class="size-3.5" />
-          </button>
+            :volume="videoVolume"
+            :muted="isMuted"
+            @update:volume="updateVideoVolume"
+            @update:muted="updateVideoMuted"
+            @open-change="onVolumeMenuOpenChange"
+          />
         </div>
 
         <!-- Subtle Slide Progress Bar -->

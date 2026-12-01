@@ -243,6 +243,7 @@ onBeforeUnmount(() => {
       :flying-ids="store.flyingPhotoIds"
       :is-trash="store.activeSection === 'trash'"
       :is-hidden="store.activeSection === 'hidden'"
+      :is-duplicates="store.activeSection === 'duplicates'"
       :has-filters="hasActiveFilters"
       :view-mode="store.viewMode"
       :columns="store.gridColumns"

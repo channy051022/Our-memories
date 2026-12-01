@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
 import { nativeImage } from 'electron'
+import { computeFileContentHash } from '../database/memoriesDb'
 
 export const IMAGE_EXTENSIONS = new Set([
   '.jpg',
@@ -52,6 +53,7 @@ const FILE_TYPE_LABELS: Record<string, string> = {
 export interface ImportedMediaInput {
   filename: string
   title: string
+  assetKey?: string
   mediaType: 'photo' | 'video'
   fileType: string
   capturedAt: string
@@ -186,6 +188,7 @@ export function extractMediaMetadata(filePath: string): ImportedMediaInput | nul
   return {
     filename,
     title,
+    assetKey: computeFileContentHash(filePath),
     mediaType: isVideo ? 'video' : 'photo',
     fileType: FILE_TYPE_LABELS[ext] ?? (isVideo ? 'Video File' : 'Image File'),
     capturedAt: capturedDate.toISOString(),

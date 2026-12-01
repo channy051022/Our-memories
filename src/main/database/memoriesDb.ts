@@ -1,8 +1,38 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { closeSync, existsSync, mkdirSync, openSync, readSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { ImportedMediaInput } from '../services/mediaImporter'
+
+/**
+ * Computes a streaming SHA-256 digest for any local photo or video file
+ * so identical files are detected automatically even when renamed.
+ */
+export function computeFileContentHash(filePath: string): string {
+  if (!filePath || !existsSync(filePath)) return ''
+  let fd: number | null = null
+  try {
+    fd = openSync(filePath, 'r')
+    const hash = createHash('sha256')
+    const buffer = Buffer.allocUnsafe(256 * 1024)
+    let bytesRead = readSync(fd, buffer, 0, buffer.length, null)
+    while (bytesRead > 0) {
+      hash.update(buffer.subarray(0, bytesRead))
+      bytesRead = readSync(fd, buffer, 0, buffer.length, null)
+    }
+    return hash.digest('hex')
+  } catch {
+    return ''
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+}
 
 export interface DbPhotoDTO {
   id: string
@@ -111,6 +141,10 @@ export class MemoriesDatabase {
     }
     this.initSchema()
     this.purgeLegacyDummySeedData()
+    this.backfillMissingAssetKeys()
+    this.runInTransaction(() => {
+      this.reconcileDuplicates()
+    })
   }
 
   close(): void {
@@ -198,6 +232,7 @@ export class MemoriesDatabase {
       this.db.exec('ALTER TABLE photos ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;')
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_photos_hidden ON photos(is_hidden);')
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_photos_asset_key ON photos(asset_key);')
 
     const albumCols = this.db.prepare('PRAGMA table_info(albums)').all() as Array<{ name: string }>
     if (!albumCols.some((col) => col.name === 'is_pinned')) {
@@ -281,9 +316,6 @@ export class MemoriesDatabase {
       const checkExistingPath = this.db.prepare(
         'SELECT id FROM photos WHERE lower(file_path) = lower(?)'
       )
-      const checkDuplicateMedia = this.db.prepare(
-        'SELECT id FROM photos WHERE lower(filename) = lower(?) AND file_size_bytes = ? AND is_trashed = 0'
-      )
       const insertPhoto = this.db.prepare(`
         INSERT INTO photos (
           id, filename, title, caption, asset_key, media_type, file_type,
@@ -291,7 +323,7 @@ export class MemoriesDatabase {
           file_size_bytes, file_size_label, is_favorite, is_featured_of_day,
           is_recently_added, is_duplicate, is_trashed, is_hidden, trashed_at,
           location_name, file_path, camera, duration_label, created_at, updated_at
-        ) VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?, 0, ?, NULL, NULL, ?, NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, 0, 0, ?, NULL, NULL, ?, NULL, NULL, ?, ?)
       `)
       const insertAlbumLink = this.db.prepare(
         'INSERT OR IGNORE INTO photo_albums (photo_id, album_id, created_at) VALUES (?, ?, ?)'
@@ -316,13 +348,14 @@ export class MemoriesDatabase {
           continue
         }
 
-        const possibleDup = checkDuplicateMedia.get(item.filename, item.fileSizeBytes)
+        const assetKey = item.assetKey ?? computeFileContentHash(item.filePath)
         const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
         insertPhoto.run(
           id,
           item.filename,
           item.title,
+          assetKey,
           item.mediaType,
           item.fileType,
           item.capturedAt,
@@ -331,7 +364,6 @@ export class MemoriesDatabase {
           item.dimensions,
           item.fileSizeBytes,
           item.fileSizeLabel,
-          possibleDup ? 1 : 0,
           hideOnImport ? 1 : 0,
           item.filePath,
           now,
@@ -361,6 +393,8 @@ export class MemoriesDatabase {
           }
         }
       }
+
+      this.reconcileDuplicates()
     })
 
     return {
@@ -610,6 +644,65 @@ export class MemoriesDatabase {
     }
   }
 
+  private backfillMissingAssetKeys(): void {
+    const missingRows = this.db
+      .prepare("SELECT id, file_path FROM photos WHERE asset_key = ''")
+      .all() as Array<{ id: string; file_path: string }>
+
+    if (missingRows.length === 0) return
+
+    const updateKey = this.db.prepare('UPDATE photos SET asset_key = ? WHERE id = ?')
+    this.runInTransaction(() => {
+      for (const row of missingRows) {
+        const digest = computeFileContentHash(row.file_path)
+        if (digest) {
+          updateKey.run(digest, row.id)
+        }
+      }
+    })
+  }
+
+  private reconcileDuplicates(): void {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT id, filename, file_size_bytes, asset_key, is_duplicate, is_trashed, is_hidden
+        FROM photos
+        ORDER BY created_at ASC, id ASC
+      `
+      )
+      .all() as Array<{
+      id: string
+      filename: string
+      file_size_bytes: number
+      asset_key: string
+      is_duplicate: number
+      is_trashed: number
+      is_hidden: number
+    }>
+
+    const seenKeys = new Set<string>()
+    const updateDup = this.db.prepare('UPDATE photos SET is_duplicate = ? WHERE id = ?')
+
+    for (const row of rows) {
+      let expectedDup = 0
+      if (row.is_trashed === 0 && row.is_hidden === 0) {
+        const dedupKey = row.asset_key
+          ? `sha256:${row.asset_key}`
+          : `meta:${row.filename.toLowerCase()}:${row.file_size_bytes}`
+        if (seenKeys.has(dedupKey)) {
+          expectedDup = 1
+        } else {
+          seenKeys.add(dedupKey)
+        }
+      }
+
+      if (Number(row.is_duplicate) !== expectedDup) {
+        updateDup.run(expectedDup, row.id)
+      }
+    }
+  }
+
   movePhotosToTrash(photoIds: string[]): LibrarySnapshotDTO {
     const uniqueIds = Array.from(new Set(photoIds.filter((id) => typeof id === 'string' && id)))
     if (uniqueIds.length === 0) {
@@ -624,6 +717,7 @@ export class MemoriesDatabase {
       for (const id of uniqueIds) {
         stmt.run(now, now, id)
       }
+      this.reconcileDuplicates()
     })
 
     return this.getSnapshot()
@@ -643,6 +737,7 @@ export class MemoriesDatabase {
       for (const id of uniqueIds) {
         stmt.run(now, id)
       }
+      this.reconcileDuplicates()
     })
 
     return this.getSnapshot()
@@ -807,6 +902,7 @@ export class MemoriesDatabase {
       for (const id of uniqueIds) {
         stmt.run(now, id)
       }
+      this.reconcileDuplicates()
     })
 
     return this.getSnapshot(includeHiddenInSnapshot)

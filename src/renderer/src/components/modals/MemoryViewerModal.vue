@@ -11,10 +11,9 @@ import {
   Plus,
   Repeat,
   RotateCcw,
-  Volume2,
-  VolumeX,
   X
 } from 'lucide-vue-next'
+import VideoVolumeControl from '@/components/ui/VideoVolumeControl.vue'
 import { useMemoriesStore } from '@/stores/memories'
 
 const store = useMemoriesStore()
@@ -28,11 +27,13 @@ const videoEl = ref<HTMLVideoElement | null>(null)
 const progressBarEl = ref<HTMLElement | null>(null)
 const isVideoPlaying = ref(true)
 const isVideoMuted = ref(false)
+const videoVolume = ref(1)
 const isVideoLooping = ref(false)
 const playbackRate = ref(1)
 const videoCurrentTime = ref(0)
 const videoDuration = ref(0)
 const isScrubbing = ref(false)
+const isVolumeMenuOpen = ref(false)
 const videoControlsVisible = ref(true)
 
 let hideControlsTimer: number | null = null
@@ -69,7 +70,8 @@ function bumpVideoControls(): void {
     store.isMemoryViewerOpen &&
     photo.value?.mediaType === 'video' &&
     isVideoPlaying.value &&
-    !isScrubbing.value
+    !isScrubbing.value &&
+    !isVolumeMenuOpen.value
   ) {
     hideControlsTimer = window.setTimeout(() => {
       videoControlsVisible.value = false
@@ -85,6 +87,7 @@ watch(
     videoDuration.value = 0
     playbackRate.value = 1
     isVideoPlaying.value = true
+    isVolumeMenuOpen.value = false
     videoControlsVisible.value = true
     clearHideControlsTimer()
     if (store.isMemoryViewerOpen && photo.value?.mediaType === 'video') {
@@ -121,11 +124,24 @@ function toggleVideoPlay(): void {
   bumpVideoControls()
 }
 
-function toggleVideoMute(): void {
-  isVideoMuted.value = !isVideoMuted.value
+function updateVideoVolume(nextVolume: number): void {
+  videoVolume.value = nextVolume
   if (videoEl.value) {
-    videoEl.value.muted = isVideoMuted.value
+    videoEl.value.volume = nextVolume
   }
+  bumpVideoControls()
+}
+
+function updateVideoMuted(nextMuted: boolean): void {
+  isVideoMuted.value = nextMuted
+  if (videoEl.value) {
+    videoEl.value.muted = nextMuted
+  }
+  bumpVideoControls()
+}
+
+function onVolumeMenuOpenChange(open: boolean): void {
+  isVolumeMenuOpen.value = open
   bumpVideoControls()
 }
 
@@ -151,6 +167,7 @@ function onVideoLoadedMetadata(): void {
   const el = videoEl.value
   if (!el) return
   videoDuration.value = Number.isFinite(el.duration) ? el.duration : 0
+  el.volume = videoVolume.value
   el.muted = isVideoMuted.value
   el.loop = isVideoLooping.value
   el.playbackRate = playbackRate.value
@@ -517,15 +534,13 @@ onBeforeUnmount(() => {
               {{ playbackRate }}x
             </button>
 
-            <button
-              type="button"
-              :aria-label="isVideoMuted ? 'Unmute video' : 'Mute video'"
-              class="flex size-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/12 hover:text-white"
-              @click="toggleVideoMute"
-            >
-              <VolumeX v-if="isVideoMuted" class="size-3.5" />
-              <Volume2 v-else class="size-3.5" />
-            </button>
+            <VideoVolumeControl
+              :volume="videoVolume"
+              :muted="isVideoMuted"
+              @update:volume="updateVideoVolume"
+              @update:muted="updateVideoMuted"
+              @open-change="onVolumeMenuOpenChange"
+            />
           </div>
 
           <!-- Interactive Seek Progress Bar -->

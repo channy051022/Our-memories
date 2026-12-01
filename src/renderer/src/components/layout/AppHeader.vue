@@ -302,7 +302,7 @@ function handleAlbumsTitleDblClick(): void {
       </template>
 
       <button
-        v-else
+        v-else-if="store.activeSection !== 'duplicates' && store.activeSection !== 'trash'"
         type="button"
         class="glass-pill flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-neutral-800 transition-colors hover:bg-white"
         @click="store.openImportPlaceholder()"

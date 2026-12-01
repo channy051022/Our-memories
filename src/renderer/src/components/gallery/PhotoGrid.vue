@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { EyeOff, Film, Heart, ImageOff, Upload } from 'lucide-vue-next'
+import { CopyCheck, EyeOff, Film, Heart, ImageOff, Upload } from 'lucide-vue-next'
 import PhotoCard from '@/components/gallery/PhotoCard.vue'
 import type { FlyRect, MemoryItem, ViewMode } from '@/types/memory'
 
@@ -10,6 +10,7 @@ interface Props {
   flyingIds?: string[]
   isTrash?: boolean
   isHidden?: boolean
+  isDuplicates?: boolean
   viewMode?: ViewMode
   columns?: number
   groupByDate?: boolean
@@ -20,6 +21,7 @@ const props = withDefaults(defineProps<Props>(), {
   flyingIds: () => [],
   isTrash: false,
   isHidden: false,
+  isDuplicates: false,
   viewMode: 'grid',
   columns: 4,
   groupByDate: false,
@@ -190,16 +192,22 @@ const groupedMemories = computed<DateGroup[]>(() => {
 
   <!-- Clean Empty State -->
   <div v-else class="flex h-72 flex-col items-center justify-center gap-2.5 text-center">
-    <EyeOff v-if="isHidden" class="size-7 text-neutral-300" />
+    <CopyCheck v-if="isDuplicates && !hasFilters" class="size-7 text-emerald-500/80" />
+    <EyeOff v-else-if="isHidden" class="size-7 text-neutral-300" />
     <ImageOff v-else class="size-7 text-neutral-300" />
     <p class="text-[13px] font-medium text-neutral-600">
       {{
         hasFilters
           ? 'No matching items'
-          : isHidden
-            ? 'No hidden photos or videos yet'
-            : 'No images or videos yet'
+          : isDuplicates
+            ? 'No duplicate images or videos'
+            : isHidden
+              ? 'No hidden photos or videos yet'
+              : 'No images or videos yet'
       }}
+    </p>
+    <p v-if="isDuplicates && !hasFilters" class="text-[11.5px] text-neutral-500">
+      Identical photos and videos are detected automatically when imported.
     </p>
     <button
       v-if="hasFilters"
@@ -219,7 +227,7 @@ const groupedMemories = computed<DateGroup[]>(() => {
       <span>Hide Photos or Import</span>
     </button>
     <button
-      v-else-if="!isTrash"
+      v-else-if="!isTrash && !isDuplicates"
       type="button"
       class="inline-flex items-center gap-1.5 rounded-full bg-neutral-900 px-4 py-1.5 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
       @click="emit('requestImport')"
